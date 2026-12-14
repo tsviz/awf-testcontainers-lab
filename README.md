@@ -153,6 +153,8 @@ Artifacts contain the application patch, integrity metadata, and final synthetic
 
 ### Enable the actual Copilot run
 
+**Security hold:** the results-publication push reported **33 Dependabot alerts: 9 critical, 9 high, 12 moderate, and 3 low**. These are repository dependency alerts, not an exploitability assessment. Review the [current alerts](https://github.com/tsviz/awf-testcontainers-lab/security/dependabot) and resolve or explicitly assess the relevant exposure before enabling credentialed inference. Passing synthetic tests does not clear these alerts. Do not silently change the pinned baseline when evaluating dependency upgrades; rerun the affected controls.
+
 This personal repository currently has no Copilot inference credential. Add **`COPILOT_GITHUB_TOKEN`** directly in **Settings > Secrets and variables > Actions**. Use a fine-grained PAT owned by a Copilot-licensed personal account, with **Account permissions > Copilot Requests > Read**, following the [pinned gh-aw authentication documentation](https://github.com/github/gh-aw/blob/v1.2.2/docs/src/content/docs/reference/auth.mdx). Do not paste credentials into chat or commit them. The organization-billed `copilot-requests: write` alternative is not assumed to work for this personal repo.
 
 Then manually dispatch **Copilot Testcontainers edit-test-fix**. The host precheck refuses a missing credential before VM provisioning. Acceptance requires:
