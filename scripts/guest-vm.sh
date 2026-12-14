@@ -65,6 +65,8 @@ content.sub!(original, <<~'BASH')
     exit "$bootstrap_exit"
   }
   trap 'guest_bootstrap_failed "$?" "$LINENO" "$BASH_COMMAND"' ERR
+  PS4='+GUEST_BOOTSTRAP line=${LINENO}: '
+  set -x
 BASH
 File.write(ARGV.fetch(0), "#cloud-config\n" + Psych.dump(config))
 RUBY

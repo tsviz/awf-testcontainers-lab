@@ -115,6 +115,7 @@ class ExperimentValidationTests(unittest.TestCase):
                     env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
                     capture_output=True, text=True, timeout=5)
                 self.assertEqual(outcome.returncode, exit_code, outcome.stderr)
+                self.assertIn("GUEST_BOOTSTRAP line=", outcome.stderr)
                 self.assertIn("guest direct egress (expect failure): 000\n", outcome.stdout)
                 self.assertNotIn("GUEST_BOOTSTRAP_FAILED exit=7", outcome.stdout)
                 if exit_code:
