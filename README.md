@@ -86,7 +86,7 @@ An early setup failure can produce only a manifest listing missing logs.
 
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **20 baseline regression tests, two package-proxy tests, and a contract fault-injection test**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, package evidence, contract failure/recovery and cleanup, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **20 baseline regression tests, two package-proxy tests, and two contract regressions**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, package evidence, contract failure/recovery and cleanup, shared offline caches, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
@@ -145,8 +145,17 @@ validation gates, along with an approved customer pilot and AWF owner review.
 ## Representative verification contract
 
 Enable `verification_contract` together with `scenario=postgres` and
-`package_proxies=true` in the manual baseline workflow. Hosted validation is
-pending. This option uses no AI inference or customer credentials and does not
+`package_proxies=true` in the manual baseline workflow. Hosted validation passed
+in [run 49380220377](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49380220377)
+at commit `8458789195b8bc103d287f480fca6606d30ae43e` on 2026-12-14 (4m 49s).
+The required migration failure used port 40001; the fresh successful verification
+used port 40003. Both teardown and independent no-container checks passed, as did
+the uncached Go/npm clients and all original checks. Guest shutdown was verified
+with PID 9569. The downloaded [five-file artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49380220377/artifacts/16805095540)
+had matching identity, both option flags enabled, and no missing logs; replaying
+the original assertions passed. Evidence expires 2026-12-21T20:08:56Z. The hosted
+workflow ran 24 relevant regressions; all 34 local regressions passed.
+This option uses no AI inference or customer credentials and does not
 change the existing Copilot workflow.
 
 The separate `agent-loop/contract` fixture exposes `agent-build`, `agent-test`,
@@ -165,6 +174,15 @@ its integration pass and independent cleanup checks are also mandatory. The
 original PostgreSQL/HTTP/network/marker/Ryuk checks still run afterward. Both
 contract transcripts appear in the retained `results.log`; the manifest records
 the selected contract option.
+
+Two earlier attempts did not pass this gate. [Run 49377255888](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49377255888)
+failed guest boot before AWF, with no ERR-trap record; the intermittent bootstrap
+cause remains unknown. Credential-free command tracing was added, without
+changing timeouts or assertions. [Run 49379103558](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49379103558)
+booted but correctly rejected an offline module-cache setup failure rather than
+counting it as the intended SQL failure. Workspace-local Go caches, explicitly
+shared with AWF, fixed that setup path in the passing run. One successful run is
+not reliability qualification.
 
 The workflow copies this package into the baseline's generated module, using
 Testcontainers `v0.40.0` and pgx `v5.7.6`. Dependency modules are prepared on the
