@@ -4,6 +4,8 @@ Experimental Testcontainers execution through an isolated guest Docker daemon wi
 
 ## Result: synthetic experiment passed
 
+[Latest full regression: 49304777068](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304777068) passed after the shared guest-setup extraction, at commit `664b8de6f20f6c74dcf81dda2db4fb71b32f2ba5`. Both PostgreSQL cycles, the HTTP test, network/marker assertions, Ryuk cleanup, and guest shutdown passed. The separate [agent-loop deterministic preflight](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) also passed. **Neither run used an AI agent.**
+
 [PostgreSQL run 49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721) also passed on **2026-12-14 UTC**, using commit `6e5a07553f992b603d226374e0fc67219990d2ba`. It included both database cycles, the original HTTP service test, all network/marker assertions, and cleanup. See the PostgreSQL scenario below.
 
 [Passing run 49197777284](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49197777284) completed on **2026-12-14 UTC** using commit `b3571974458947f35ac2338b7ab1bb4df2939a43`. The fixture tests, runtime assertions, and guest cleanup all passed. Approximate run wall time was 3 minutes 34 seconds; this is not an application performance benchmark.
@@ -49,6 +51,8 @@ The allowlist covers example.com and the required Docker registry/CDN destinatio
 | [49196914771](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49196914771) | Failed | Functional network checks passed. The strengthened block-device probe reported zero successfully mounted filesystems, so the workflow correctly refused to pass. |
 | [49197777284](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49197777284) | Passed | Replaced the unusable block-device scan with a positive-control daemon-root bind inspection; all current assertions and cleanup passed. |
 | [49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721) | Passed | Added two fresh PostgreSQL databases, migrations, fixture checks, a required SQL failure, and scripted recovery while retaining the HTTP and network/marker checks. |
+| [49304321796](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) | Passed | Agent-loop deterministic preflight: real database-payload failure, explicit scripted application repair, protected original-test staging, and successful fresh AWF execution. No AI inference. |
+| [49304777068](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304777068) | Passed | Revalidated the original PostgreSQL/HTTP/network/marker/Ryuk checks after extracting shared guest setup. PostgreSQL 2.63 seconds; HTTP 0.30 seconds; guest cleanup passed. |
 
 The initial upstream disk probe counted detected filesystems, not successful inspections. The final test does **not** claim that raw block-device scanning was validated. Instead, it explicitly bind-mounts the daemon's root read-only into a privileged guest child and requires a marker created only in that guest. Missing inspection/control evidence fails the test.
 
@@ -113,16 +117,33 @@ Two new manual workflows separate infrastructure validation from actual AI execu
 
 | Workflow | Purpose | Current evidence |
 | --- | --- | --- |
-| [Agent-loop deterministic preflight](.github/workflows/agent-preflight.yml) | Real PostgreSQL failure, explicitly scripted application repair, unchanged-test verification, and a fresh AWF test | Implemented; live result pending |
+| [Agent-loop deterministic preflight](.github/workflows/agent-preflight.yml) | Real PostgreSQL failure, explicitly scripted application repair, unchanged-test verification, and a fresh AWF test | [Passed: 49304321796](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) |
 | [Copilot Testcontainers edit-test-fix](.github/workflows/copilot-agent-loop.md) | Copilot CLI itself observes the failure, edits only the application, and reruns the integration test | Compiled; live inference blocked until a Copilot credential is added |
 
 The application in [agent-loop/payload.go](agent-loop/payload.go) intentionally uppercases its input. The [integration test](agent-loop/payload_test.go) creates PostgreSQL through Testcontainers, uses the dynamically published port, creates a table, writes the application-produced payload, and reads it back. Its specification requires trimming whitespace **without changing case**. Connection/setup errors do not count as the expected negative control: the initial test must fail with the exact database-payload mismatch.
+
+### Observed deterministic result
+
+[Run 49304321796](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) passed on **2026-12-14 UTC**, at commit `664b8de6f20f6c74dcf81dda2db4fb71b32f2ba5`. The job ran from 14:04:34 to 14:08:38 UTC, approximately 4 minutes 4 seconds.
+
+| Check | Observation |
+| --- | --- |
+| Initial real PostgreSQL test | Failed as required: `got "MIXED CASE"; want "Mixed Case"` |
+| Initial dynamic endpoint | `host.docker.internal:40001`; database test 1.62 seconds |
+| Repair | Explicit scripted removal of uppercasing; **not Copilot** |
+| Protected integrity check | Passed; original tests/modules staged with the changed application |
+| New PostgreSQL container and endpoint | Different container ID; `host.docker.internal:40003` |
+| Final test inside fresh AWF | `AGENT_LOOP_DB_PASS`; database test 1.59 seconds |
+| Regression suite | All 25 tests passed |
+| Guest shutdown and evidence upload | Passed |
+
+The [control evidence artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796/artifacts/16762010399) contains initial/final logs, patch, and file-integrity metadata. Artifacts expire after seven days; the measured outcomes above remain in this README and the workflow run. Compilation, network policy, and VM startup time are not included in the individual database-test timings.
 
 The prompt requires the agent to execute `bash scripts/agent-test.sh` before and after editing. Only that child command exports the guest `DOCKER_HOST`; it must not be a job environment variable because AWF's own infrastructure needs the host Docker daemon. Dependencies are downloaded before sandbox execution and tests use `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, and read-only module mode. The sum file and transitive OpenTelemetry pins keep the fixture compatible with Go 1.25 rather than silently upgrading toolchains.
 
 Before the agent starts, trusted host setup records all tracked-file hashes and copies the original Go module/tests plus the verifier into a root-only directory. Afterward, the protected verifier requires `payload.go` to be the only changed tracked file. It stages the original module/tests with the changed application, excluding extra source files. **The final compilation and test execute inside a fresh AWF invocation, not directly on the host.** This is a focused integrity control, not a general adversarial-agent certification.
 
-Artifacts contain the application patch, integrity metadata, and final synthetic test log. The deterministic workflow also saves its initial failure log. Neither workflow opens a PR, pushes changes, or posts issues/comments. Automatic gh-aw issue creation, no-op issue reporting, missing-tool/data/incomplete reporting, and failed-job issue reporting are explicitly disabled; regression tests check generated job permissions.
+Artifacts contain the application patch, integrity metadata, and final synthetic test log. The deterministic workflow also saves its initial failure log. Neither workflow opens a PR, pushes changes, or posts issues/comments. Automatic gh-aw issue creation, no-op issue reporting, missing-tool/data/incomplete reporting, failed-job issue reporting, and threat-detection issue reporting are explicitly disabled; regression tests check generated job permissions.
 
 ### Run the deterministic preflight
 
@@ -150,9 +171,9 @@ The compiled launcher excludes the real `COPILOT_GITHUB_TOKEN` from the agent en
 - The supported `docker-sudo-iptables` profile is used to express this **experimental** guest-access topology. No sandbox opt-out or hand-edited compiled YAML is used.
 - The compiler merges host-access defaults **80, 443, 8080** with the 21 explicit guest ports. The compiled agent therefore has a broader host-port allowance than the raw baseline. Do not present it as an identical 21-port boundary.
 - The gh-aw default network group is retained for engine/framework traffic, plus the synthetic registry domains. This is not a validated customer production allowlist.
-- The framework emits separate activation/conclusion/detection/output jobs. The Copilot experiment can incur inference and runner charges; its configured agent limits are 20 turns, 10 AI credits, and 30 minutes. No cost or security guarantee is implied.
+- The framework emits separate activation, conclusion, and detection jobs, not just the agent job. The Copilot experiment can incur inference and runner charges; its configured agent limits are 20 turns, 10 AI credits, and 30 minutes. No cost or security guarantee is implied.
 
-The existing baseline now calls the same guest prepare/start helper; its HTTP/PostgreSQL workloads and outcome assertions remain unchanged.
+The existing baseline now calls the same guest prepare/start helper; its HTTP/PostgreSQL workloads and outcome assertions remain unchanged. [Regression run 49304777068](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304777068) passed all original checks after that extraction on **2026-12-14 UTC**, with a job duration of approximately 4 minutes 9 seconds.
 
 Local checks, from the repository root:
 
