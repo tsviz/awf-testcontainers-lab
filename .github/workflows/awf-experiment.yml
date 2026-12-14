@@ -7,6 +7,15 @@ name: Synthetic AWF guest Docker experiment
 
 on:
   workflow_dispatch:
+    inputs:
+      scenario:
+        description: Synthetic workload to exercise
+        type: choice
+        required: true
+        default: http
+        options:
+          - http
+          - postgres
 
 permissions:
   contents: read
@@ -21,6 +30,8 @@ jobs:
     timeout-minutes: 30
     env:
       AWF_VERSION: v0.29.25
+      SCENARIO: ${{ inputs.scenario }}
+      POSTGRES: docker.io/library/postgres@sha256:5d522d0586817f1c679d9ae2c1952fc2989fefe65d48738982b48501c558f6ee
       NGINX: docker.io/library/nginx@sha256:fce2b71d84902b403d4049ba71a7d04131a6f22e9d3229bca6bbd9e9bb367b3e
       RYUK: docker.io/testcontainers/ryuk@sha256:9f74979cb9d95b5dd3f695e567cd5cd1806a006895d80fa9002a9e68f607f495
       ALPINE: docker.io/library/alpine@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
@@ -57,6 +68,15 @@ jobs:
           set -euo pipefail
           go mod init example.com/awf-daemon-routes
           go get github.com/testcontainers/testcontainers-go@v0.40.0
+          if [[ "$SCENARIO" == postgres ]]; then
+            cp "$GITHUB_WORKSPACE/postgres_probe_test.go" .
+            cp -R "$GITHUB_WORKSPACE/postgres-fixtures" .
+            go get github.com/jackc/pgx/v5/stdlib@v5.7.6
+          elif [[ "$SCENARIO" != http ]]; then
+            echo "::error::Unknown scenario: $SCENARIO"
+            exit 1
+          fi
+          test -z "$(gofmt -l ./*.go)"
           CGO_ENABLED=0 go test -c -o probe.test
           test -c /dev/kvm
           printf 'SYNTHETIC-MARKER-%s\n' "$GITHUB_RUN_ID" |
@@ -86,8 +106,13 @@ jobs:
           docker tag "$NGINX" nginx:alpine
           docker tag "$RYUK" testcontainers/ryuk:0.13.0
           docker tag "$ALPINE" route-alpine:3.22
-          docker save nginx:alpine testcontainers/ryuk:0.13.0 route-alpine:3.22 \
-            > seed/images.tar
+          images=(nginx:alpine testcontainers/ryuk:0.13.0 route-alpine:3.22)
+          if [[ "$SCENARIO" == postgres ]]; then
+            docker pull -q "$POSTGRES"
+            docker tag "$POSTGRES" route-postgres:16-alpine
+            images+=(route-postgres:16-alpine)
+          fi
+          docker save "${images[@]}" > seed/images.tar
           cp "$GITHUB_WORKSPACE/upstream/awf-probe/guest-user-data.yaml" seed/user-data
           cat >> seed/user-data <<'CONTROL'
           bootcmd:
@@ -143,6 +168,7 @@ jobs:
             --env NO_PROXY=host.docker.internal,localhost,127.0.0.1 \
             --env no_proxy=host.docker.internal,localhost,127.0.0.1 \
             --env ROUTE=vm-daemon-behind-awf \
+            --env SCENARIO="$SCENARIO" \
             --env ALPINE=route-alpine:3.22 \
             --env CHILD_PROXY=http://10.0.2.100:3128 \
             --env AGENT_PROXY=http://172.30.0.10:3128 \
@@ -182,6 +208,18 @@ jobs:
           for key, value in expected.items():
               if results.get(key) != value:
                   raise SystemExit(f"{key}: expected {value!r}, got {results.get(key)!r}")
+          scenario = os.environ["SCENARIO"]
+          if scenario == "postgres":
+              for key, value in {
+                  "postgres_integration": "pass",
+                  "postgres_cycles": "2",
+                  "postgres_negative_control": "sqlstate-42703",
+                  "postgres_recovery": "pass",
+              }.items():
+                  if results.get(key) != value:
+                      raise SystemExit(f"{key}: expected {value!r}, got {results.get(key)!r}")
+          elif scenario != "http":
+              raise SystemExit(f"Unknown scenario: {scenario!r}")
           if not results.get("daemon_reachable", "").startswith("yes "):
               raise SystemExit("Guest daemon was not reachable")
           if not results.get("pull_allowed_registry", "").startswith("ok "):

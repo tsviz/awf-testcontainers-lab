@@ -45,6 +45,12 @@ LIVE_PROXY = (
     "3.0 172.30.0.1:125 example.org -:- 1.1 GET 403 "
     "TCP_DENIED:HIER_NONE http://example.org/ \"Wget\"\n"
 )
+POSTGRES_RESULTS = {
+    "postgres_integration": "pass",
+    "postgres_cycles": "2",
+    "postgres_negative_control": "sqlstate-42703",
+    "postgres_recovery": "pass",
+}
 
 
 class ExperimentValidationTests(unittest.TestCase):
@@ -69,7 +75,7 @@ class ExperimentValidationTests(unittest.TestCase):
             step["run"] for step in cls.steps if step.get("shell") == "python"
         )
 
-    def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra=""):
+    def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra="", scenario="http"):
         with tempfile.TemporaryDirectory(
             prefix="awf-validation-", dir=os.environ["TMPDIR"]
         ) as directory:
@@ -86,7 +92,8 @@ class ExperimentValidationTests(unittest.TestCase):
                 (base / "proxy" / "access.log").write_text(proxy)
             return subprocess.run(
                 [sys.executable, "-c", self.assertions],
-                env={**os.environ, "RUNNER_TEMP": directory, "GITHUB_RUN_ID": "12345"},
+                env={**os.environ, "RUNNER_TEMP": directory, "GITHUB_RUN_ID": "12345",
+                     "SCENARIO": scenario},
                 capture_output=True,
                 text=True,
             )
@@ -97,7 +104,11 @@ class ExperimentValidationTests(unittest.TestCase):
 
     def test_workflow_guardrails(self):
         workflow = self.workflow
-        self.assertEqual(workflow.get("on", workflow.get("true")), {"workflow_dispatch": None})
+        events = workflow.get("on", workflow.get("true"))
+        self.assertEqual(set(events), {"workflow_dispatch"})
+        scenario = events["workflow_dispatch"]["inputs"]["scenario"]
+        self.assertEqual(scenario["default"], "http")
+        self.assertEqual(scenario["options"], ["http", "postgres"])
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["jobs"]["probe"]["runs-on"], "ubuntu-24.04")
         self.assertEqual(workflow["jobs"]["probe"]["timeout-minutes"], 30)
@@ -130,6 +141,27 @@ class ExperimentValidationTests(unittest.TestCase):
     def test_complete_report_passes(self):
         outcome = self.run_assertions()
         self.assertEqual(outcome.returncode, 0, outcome.stderr)
+
+    def test_postgres_requires_all_database_evidence(self):
+        values = {**RESULTS, **POSTGRES_RESULTS}
+        outcome = self.run_assertions(results=values, scenario="postgres")
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        for key in POSTGRES_RESULTS:
+            with self.subTest(key=key):
+                missing = dict(values)
+                del missing[key]
+                self.assert_rejected(results=missing, scenario="postgres")
+                self.assert_rejected(results={**values, key: "fail"}, scenario="postgres")
+        self.assert_rejected(
+            results={**values, "postgres_cycles": "1"}, scenario="postgres"
+        )
+        self.assert_rejected(
+            results={**values, "postgres_negative_control": "connection-refused"},
+            scenario="postgres",
+        )
+
+    def test_unknown_scenario_fails(self):
+        self.assert_rejected(scenario="unknown")
 
     def test_live_log_format_and_tls_denial_require_policy_evidence(self):
         values = {**RESULTS, "pull_unlisted_registry": "failed x509: certificate is not valid"}

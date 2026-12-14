@@ -56,10 +56,10 @@ main() {
     result testcontainers_lifecycle fail
   fi
   for _ in $(seq 60); do
-    [[ -z "$(docker ps -aq --filter 'name=^/route-probe-nginx$')" ]] && break
+    [[ -z "$(docker ps -aq --filter 'name=^/route-probe-')" ]] && break
     sleep 1
   done
-  if [[ -z "$(docker ps -aq --filter 'name=^/route-probe-nginx$')" ]]; then
+  if [[ -z "$(docker ps -aq --filter 'name=^/route-probe-')" ]]; then
     result ryuk_cleanup removed
   else
     result ryuk_cleanup still_present

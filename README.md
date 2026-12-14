@@ -55,16 +55,27 @@ Other corrections include portable BusyBox HTTP status parsing, explicit agent p
 
 1. Keep this dedicated repository free of valuable secrets and customer code. It is public.
 2. Open **Actions > Synthetic AWF guest Docker experiment > Run workflow** on `main`.
+   Select `http` for the original baseline or `postgres` for the database scenario.
 3. Launch one run and inspect the `Validate lab harness fixtures`, `Assert reported outcomes`, and `Stop and verify guest process` steps.
 4. Review the `RESULT` output and guest/proxy diagnostics. Missing or incorrect required evidence fails the job.
 
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **13 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, and URL redaction. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **15 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, and scenario-specific PostgreSQL evidence. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
 ```
+
+## PostgreSQL scenario
+
+Live validation is pending. The `postgres` option keeps the HTTP baseline and all network/marker assertions, then additionally runs a Go integration test against two independently created PostgreSQL containers.
+
+Each cycle creates a fresh database through Testcontainers, connects through its dynamically published port, applies a migration, loads two JSON fixture records, and verifies their values. A query deliberately references a missing column and must fail with PostgreSQL SQLSTATE `42703`, not a connection error. A second migration adds that column; the same query must then succeed with the expected value. Both containers remain for Ryuk to clean up after the test binary exits.
+
+SQL migrations and JSON fixtures are embedded in the Go binary. They are sent over the database connection rather than bind-mounted from an agent path that would not exist on the remote Docker guest. The PostgreSQL image is pinned to Linux/amd64 digest `sha256:5d522d0586817f1c679d9ae2c1952fc2989fefe65d48738982b48501c558f6ee`; pgx is pinned to `v5.7.6`.
+
+The database uses only a synthetic password and plaintext PostgreSQL on the disposable guest connection. This does not change registry TLS verification, and it is not a production database-security recommendation. Recovery is scripted test code, not an autonomous agent repair.
 
 ## Limits and next validation gates
 
@@ -72,10 +83,10 @@ This establishes a working synthetic mechanism, not a complete customer solution
 
 - No full gh-aw compilation or Copilot CLI edit-test-fix loop was exercised.
 - No real GitHub App credentials or credentialed package proxies were configured. Credential separation is not established by this run.
-- The service was a synthetic HTTP container, not PostgreSQL/Kafka or a real Go integration suite.
+- The recorded passing baseline used a synthetic HTTP container. The PostgreSQL extension needs its own live result; Kafka and customer integration suites remain untested.
 - Remote Docker bind mounts resolve on the guest daemon's filesystem, not the agent's filesystem. Real fixture/source-file handling needs design and validation.
 - The marker and network tests are sampled probes, not proof against arbitrary filesystem access, alternative protocols, kernel/VM escapes, or every egress bypass.
 - Raw block-device inspection, cancellation cleanup, parallel workloads, port exhaustion, registry redirect variation, and repeated-run reliability remain unvalidated.
 - The legacy host-access mode, unauthenticated guest Docker API exposure, version differences, and network policy need engineering review before any production recommendation.
 
-The next validation gate is a minimal Go/PostgreSQL test with migrations, fixture data, and a connection through the published port. After that, test the real agent feedback loop and credential/proxy requirements with the owning engineering team.
+The next validation gate is the PostgreSQL scenario above. After that, test the real agent feedback loop and credential/proxy requirements with the owning engineering team.
