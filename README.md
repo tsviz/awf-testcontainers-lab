@@ -1,6 +1,8 @@
 # AWF Testcontainers Lab
 
-A tested reference implementation for running Go Testcontainers integration tests from inside the GitHub Agentic Workflows firewall (AWF), using Docker in a disposable virtual machine.
+An experimental reference implementation for running Go Testcontainers integration tests from inside the GitHub Agentic Workflows firewall (AWF), using Docker in a disposable virtual machine.
+
+I built this with substantial help from GitHub Copilot, which contributed to the implementation, tests, troubleshooting, and documentation. I'm sharing the approach and validation results as a starting point for others to evaluate and improve.
 
 **Experimental:** validated with synthetic workloads on GitHub-hosted runners, not an officially supported production configuration or a security certification.
 
