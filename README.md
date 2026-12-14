@@ -4,6 +4,8 @@ Experimental Testcontainers execution through an isolated guest Docker daemon wi
 
 ## Result: synthetic experiment passed
 
+[PostgreSQL run 49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721) also passed on **2026-12-14 UTC**, using commit `6e5a07553f992b603d226374e0fc67219990d2ba`. It included both database cycles, the original HTTP service test, all network/marker assertions, and cleanup. See the PostgreSQL scenario below.
+
 [Passing run 49197777284](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49197777284) completed on **2026-12-14 UTC** using commit `b3571974458947f35ac2338b7ab1bb4df2939a43`. The fixture tests, runtime assertions, and guest cleanup all passed. Approximate run wall time was 3 minutes 34 seconds; this is not an application performance benchmark.
 
 | Check | Observed result |
@@ -46,6 +48,7 @@ The allowlist covers example.com and the required Docker registry/CDN destinatio
 | [49195517129](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49195517129) | Failed | Core Testcontainers test passed, but agent proxy requests, status parsing, registry blob allowlisting, and assumed Squid log format needed correction. |
 | [49196914771](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49196914771) | Failed | Functional network checks passed. The strengthened block-device probe reported zero successfully mounted filesystems, so the workflow correctly refused to pass. |
 | [49197777284](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49197777284) | Passed | Replaced the unusable block-device scan with a positive-control daemon-root bind inspection; all current assertions and cleanup passed. |
+| [49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721) | Passed | Added two fresh PostgreSQL databases, migrations, fixture checks, a required SQL failure, and scripted recovery while retaining the HTTP and network/marker checks. |
 
 The initial upstream disk probe counted detected filesystems, not successful inspections. The final test does **not** claim that raw block-device scanning was validated. Instead, it explicitly bind-mounts the daemon's root read-only into a privileged guest child and requires a marker created only in that guest. Missing inspection/control evidence fails the test.
 
@@ -69,7 +72,20 @@ python3 test_experiment.py -v
 
 ## PostgreSQL scenario
 
-Live validation is pending. The `postgres` option keeps the HTTP baseline and all network/marker assertions, then additionally runs a Go integration test against two independently created PostgreSQL containers.
+**Live validation passed:** [run 49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721). The `postgres` option keeps the HTTP baseline and all network/marker assertions and additionally runs a Go integration test against two independently created PostgreSQL containers.
+
+| Measurement | Observed result |
+| --- | --- |
+| Database cycle 1 | Passed via `host.docker.internal:40001` |
+| Database cycle 2 | Passed via `host.docker.internal:40002` |
+| Combined database test | Passed in 4.70 seconds |
+| Original HTTP test in the same run | Passed in 0.41 seconds |
+| Deliberate failure | SQLSTATE `42703` required in each cycle |
+| Corrective migration and same-query retry | Passed in each cycle |
+| Ryuk | Removed all `route-probe-` test containers after the binary exited |
+| Network and guest-marker assertions | Passed |
+| Guest shutdown | Passed |
+| Whole workflow | Approximately 4 minutes 1 second, including setup; not an application performance benchmark |
 
 Each cycle creates a fresh database through Testcontainers, connects through its dynamically published port, applies a migration, loads two JSON fixture records, and verifies their values. A query deliberately references a missing column and must fail with PostgreSQL SQLSTATE `42703`, not a connection error. A second migration adds that column; the same query must then succeed with the expected value. Both containers remain for Ryuk to clean up after the test binary exits.
 
@@ -83,10 +99,10 @@ This establishes a working synthetic mechanism, not a complete customer solution
 
 - No full gh-aw compilation or Copilot CLI edit-test-fix loop was exercised.
 - No real GitHub App credentials or credentialed package proxies were configured. Credential separation is not established by this run.
-- The recorded passing baseline used a synthetic HTTP container. The PostgreSQL extension needs its own live result; Kafka and customer integration suites remain untested.
-- Remote Docker bind mounts resolve on the guest daemon's filesystem, not the agent's filesystem. Real fixture/source-file handling needs design and validation.
+- The HTTP and PostgreSQL workloads are synthetic. Kafka and customer integration suites remain untested.
+- Remote Docker bind mounts resolve on the guest daemon's filesystem, not the agent's filesystem. This scenario uses embedded migrations/fixtures; arbitrary customer fixture/source-file mounts still need design and validation.
 - The marker and network tests are sampled probes, not proof against arbitrary filesystem access, alternative protocols, kernel/VM escapes, or every egress bypass.
 - Raw block-device inspection, cancellation cleanup, parallel workloads, port exhaustion, registry redirect variation, and repeated-run reliability remain unvalidated.
 - The legacy host-access mode, unauthenticated guest Docker API exposure, version differences, and network policy need engineering review before any production recommendation.
 
-The next validation gate is the PostgreSQL scenario above. After that, test the real agent feedback loop and credential/proxy requirements with the owning engineering team.
+The next validation gate is the real gh-aw/Copilot CLI feedback loop: the agent must receive an integration-test failure, edit the application or migration, and rerun successfully before opening a PR. The scripted SQL recovery above is not evidence that an agent can do this. That experiment also needs a separately reviewed authentication setup and the actual credential/package-proxy requirements.
