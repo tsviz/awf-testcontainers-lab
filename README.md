@@ -2,47 +2,80 @@
 
 Experimental Testcontainers execution through an isolated guest Docker daemon with AWF on GitHub-hosted runners. **Not a supported production configuration or a security certification.**
 
-## First live run: partial success, overall failure
+## Result: synthetic experiment passed
 
-[Run 49195517129](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49195517129), executed on 2026-12-14 UTC, failed its strict assertion step. Do not treat it as a passing configuration.
+[Passing run 49197777284](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49197777284) completed on **2026-12-14 UTC** using commit `b3571974458947f35ac2338b7ab1bb4df2939a43`. The fixture tests, runtime assertions, and guest cleanup all passed. Approximate run wall time was 3 minutes 34 seconds; this is not an application performance benchmark.
 
-| Check | Observation |
+| Check | Observed result |
 | --- | --- |
-| Guest Docker | Reachable from the AWF container; Docker 29.10.2 |
-| Go/Testcontainers lifecycle | Passed; the HTTP service test completed in 0.63 seconds |
+| Guest Docker reachable from AWF | Docker 29.10.2 responded |
+| Go/Testcontainers lifecycle | HTTP service test passed in 0.88 seconds, using a dynamically published port |
 | Ryuk cleanup | Test container removed |
-| Child direct egress | All three sampled destinations reported no response |
-| Child via explicit proxy | Allowed example.com returned 200; Squid denied example.org with 403 |
-| Host marker checks | Agent could not read the marker; privileged guest child scanned two filesystems and did not report finding it |
-| Agent HTTP checks | Failed: example.com reported `000no-response`; other probes reported 400 |
-| Allowed Docker Hub pull | Failed because the blob redirect host was not allowlisted |
-| Unlisted registry | Squid logged a policy denial for quay.io; the client saw a TLS certificate failure, not the expected HTTP 403 |
-| Guest shutdown | Cleanup step succeeded |
+| Agent through explicit proxy | example.com returned 200; example.org returned 403 |
+| Child direct egress | Three sampled destinations returned no response |
+| Child through explicit proxy | example.com returned 200; example.org returned 403 |
+| Allowed registry pull | `docker.io/library/busybox:1.37` pulled successfully |
+| Unlisted registry pull | quay.io failed, with a matching Squid `TCP_DENIED` event |
+| Agent host-marker probe | Synthetic host-only file was not readable at the probed path |
+| Privileged child daemon-root bind | Guest-only control marker was present; host-only marker was absent |
+| Guest direct egress | Sampled direct-IP HTTP request failed |
+| Guest shutdown | Stop-and-verify step passed |
 
-### Issues identified for the next iteration
+For the denied HTTPS registry, the client saw a certificate-validation failure while Squid recorded `CONNECT 200 TCP_DENIED:HIER_NONE`. **A certificate error alone is not accepted as denial proof.** The assertion also requires the matching destination/method/outcome in the proxy log. TLS verification remains enabled.
 
-- Make agent HTTP requests use the intended explicit proxy path and retain curl diagnostics. The current agent results do not prove working allowed egress.
-- Fix the BusyBox wget status parser: the error text `server returned error: HTTP/1.1 403 Forbidden` was incorrectly reported as `server`, despite Squid recording the denial.
-- Add the specific observed Docker Hub blob host, `docker-images-prod.s3.dualstack.us-east-1.amazonaws.com`, to the intended registry allowlist. Do not disable TLS verification or allow all of AWS.
-- Parse the actual Squid log format. This run used separate status and outcome fields, such as `GET 403 TCP_DENIED:HIER_NONE` and `CONNECT 200 TCP_DENIED:HIER_NONE`, rather than the harness's assumed `TCP_DENIED/403` syntax. A TLS error alone must never count as policy-denial proof.
+## Architecture and pinned inputs
 
-Only one run has been launched. No second run has been authorized or started as part of this result.
+The agent-side synthetic commands run inside AWF. Docker and the test containers run in a separate QEMU/KVM guest on the same disposable GitHub-hosted Ubuntu runner. The agent connects to the **guest daemon**, not the runner host's Docker socket.
 
-## Experiment
+- GitHub-hosted runner: `ubuntu-24.04`.
+- AWF: `v0.29.25`, using the legacy host-access path for this experiment.
+- Guest: Ubuntu Noble, 2 vCPUs, 3072 MiB RAM, 12 GiB virtual disk.
+- Guest Docker: `29.10.2`.
+- Go: `1.25.x`; Testcontainers Go: `v0.40.0`.
+- Upstream synthetic Go/cloud-init sources: `austenstone/actions-playground` at `36d8ac4b079b881c2e074428a3a88e85dda7f505`.
+- Actions are pinned by commit; guest image and Docker archive are checksum-verified; initial container fixtures are pinned by digest.
 
-The manually triggered workflow uses a GitHub-hosted `ubuntu-24.04` runner, AWF `v0.29.25`, and a separate QEMU/KVM guest containing Docker. It checks out immutable synthetic test sources from `austenstone/actions-playground` at commit `36d8ac4b079b881c2e074428a3a88e85dda7f505`.
+The guest uses restricted QEMU user networking. Its daemon and child containers use an explicit proxy path for permitted internet access. Twenty forwarded ports, 40000-40019, support this small synthetic dynamic-port test; this is not an arbitrary-scale networking solution. The reachable guest Docker API is privileged access to the guest, not a narrow test-only permission.
 
-The checks cover dynamic service access, Ryuk cleanup, selected allow/deny paths, registry pulls, a synthetic host-only marker, and guest shutdown. They are sampled checks, not proof against every isolation or network bypass. Cancellation cleanup and real application workloads need separate validation. The workflow runs synthetic tests inside AWF; it does not yet test a complete gh-aw/Copilot CLI edit-test-fix loop.
+The allowlist covers example.com and the required Docker registry/CDN destinations. It includes the specific observed blob host `docker-images-prod.s3.dualstack.us-east-1.amazonaws.com`, not all of AWS. Child workloads needing network access must use the guest-accessible proxy.
 
-## Run
+## What changed during validation
 
-1. Keep this dedicated repository free of valuable secrets and customer code.
+| Run | Outcome | Finding |
+| --- | --- | --- |
+| [49195517129](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49195517129) | Failed | Core Testcontainers test passed, but agent proxy requests, status parsing, registry blob allowlisting, and assumed Squid log format needed correction. |
+| [49196914771](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49196914771) | Failed | Functional network checks passed. The strengthened block-device probe reported zero successfully mounted filesystems, so the workflow correctly refused to pass. |
+| [49197777284](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49197777284) | Passed | Replaced the unusable block-device scan with a positive-control daemon-root bind inspection; all current assertions and cleanup passed. |
+
+The initial upstream disk probe counted detected filesystems, not successful inspections. The final test does **not** claim that raw block-device scanning was validated. Instead, it explicitly bind-mounts the daemon's root read-only into a privileged guest child and requires a marker created only in that guest. Missing inspection/control evidence fails the test.
+
+Other corrections include portable BusyBox HTTP status parsing, explicit agent proxy selection, current and legacy Squid log parsing, and redaction of signed registry URL query strings.
+
+## Reproduce
+
+1. Keep this dedicated repository free of valuable secrets and customer code. It is public.
 2. Open **Actions > Synthetic AWF guest Docker experiment > Run workflow** on `main`.
-3. Launch one run and inspect every step and the final conclusion.
-4. Review the `RESULT` output and guest/proxy diagnostics. A missing result or failed assertion fails the workflow.
+3. Launch one run and inspect the `Validate lab harness fixtures`, `Assert reported outcomes`, and `Stop and verify guest process` steps.
+4. Review the `RESULT` output and guest/proxy diagnostics. Missing or incorrect required evidence fails the job.
 
-The job has a 30-minute timeout, read-only repository permissions, and no automatic reruns. GitHub-hosted runner charges may apply. This repository is public; use only synthetic data.
+The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-Local checks validated workflow parsing, embedded Bash/Python syntax, and assertion success/failure fixtures. The live run demonstrates why fixture validation alone is insufficient: several runtime and log-format assumptions did not hold.
+The repository also includes **13 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, and URL redaction. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
-After a complete synthetic pass, evaluate a small Go/PostgreSQL workload, then a real agent feedback loop. Do not copy the legacy host-access and explicit port-forwarding setup into a production environment without owner review.
+```bash
+python3 test_experiment.py -v
+```
+
+## Limits and next validation gates
+
+This establishes a working synthetic mechanism, not a complete customer solution:
+
+- No full gh-aw compilation or Copilot CLI edit-test-fix loop was exercised.
+- No real GitHub App credentials or credentialed package proxies were configured. Credential separation is not established by this run.
+- The service was a synthetic HTTP container, not PostgreSQL/Kafka or a real Go integration suite.
+- Remote Docker bind mounts resolve on the guest daemon's filesystem, not the agent's filesystem. Real fixture/source-file handling needs design and validation.
+- The marker and network tests are sampled probes, not proof against arbitrary filesystem access, alternative protocols, kernel/VM escapes, or every egress bypass.
+- Raw block-device inspection, cancellation cleanup, parallel workloads, port exhaustion, registry redirect variation, and repeated-run reliability remain unvalidated.
+- The legacy host-access mode, unauthenticated guest Docker API exposure, version differences, and network policy need engineering review before any production recommendation.
+
+The next validation gate is a minimal Go/PostgreSQL test with migrations, fixture data, and a connection through the published port. After that, test the real agent feedback loop and credential/proxy requirements with the owning engineering team.
