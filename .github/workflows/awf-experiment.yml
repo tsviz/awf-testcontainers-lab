@@ -24,6 +24,10 @@ on:
         options:
           - normal
           - cancellation
+      package_proxies:
+        description: Fetch uncached synthetic Go/npm packages before PostgreSQL (postgres only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +43,7 @@ jobs:
     env:
       AWF_VERSION: v0.29.25
       SCENARIO: ${{ inputs.scenario }}
+      PACKAGE_PROXIES: ${{ inputs.package_proxies }}
     steps:
       - name: Fetch lab harness at the dispatched commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -53,17 +58,22 @@ jobs:
           persist-credentials: false
           path: upstream
 
-      - name: Validate lab harness fixtures
-        shell: bash
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: python3 test_experiment.py -v
-
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: '1.25.x'
           cache: false
+
+      - name: Validate lab harness fixtures
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          if [[ "$PACKAGE_PROXIES" == true && "$SCENARIO" != postgres ]]; then
+            echo '::error::Package proxy mode requires scenario=postgres'
+            exit 1
+          fi
+          python3 -m unittest -v test_experiment test_package_proxies
 
       - name: Build synthetic Testcontainers test
         working-directory: upstream/awf-probe
@@ -128,6 +138,16 @@ jobs:
           host_ports="12375,$(seq -s, 40000 40019)"
           cp "$GITHUB_WORKSPACE/awf-agent-checks.sh" ./lab-checks.sh
           mkdir -p "$RUNNER_TEMP/awf-experiment/proxy"
+          if [[ "$PACKAGE_PROXIES" == true ]]; then
+            host_ports="3000,3001,$host_ports"
+            cp "$GITHUB_WORKSPACE/scripts/package-consumers.sh" .
+            python3 -u "$GITHUB_WORKSPACE/scripts/package-proxies.py" \
+              >"$RUNNER_TEMP/awf-experiment/packages.log" 2>&1 &
+            package_pid=$!
+            trap 'kill "$package_pid"; wait "$package_pid" || true' EXIT
+            curl --fail --silent --retry 10 --retry-connrefused --retry-delay 1 \
+              http://127.0.0.1:3000/lab.invalid/private/message/@v/v1.0.0.mod >/dev/null
+          fi
           sudo -E env "PATH=$PATH" awf --legacy-security --enable-host-access \
             --allow-host-ports "$host_ports" \
             --allow-domains example.com,docker.io,docker.com,cloudflarestorage.com,docker-images-prod.s3.dualstack.us-east-1.amazonaws.com \
@@ -139,6 +159,7 @@ jobs:
             --env no_proxy=host.docker.internal,localhost,127.0.0.1 \
             --env ROUTE=vm-daemon-behind-awf \
             --env SCENARIO="$SCENARIO" \
+            --env PACKAGE_PROXIES="$PACKAGE_PROXIES" \
             --env ALPINE=route-alpine:3.22 \
             --env CHILD_PROXY=http://10.0.2.100:3128 \
             --env AGENT_PROXY=http://172.30.0.10:3128 \
@@ -179,6 +200,19 @@ jobs:
               if results.get(key) != value:
                   raise SystemExit(f"{key}: expected {value!r}, got {results.get(key)!r}")
           scenario = os.environ["SCENARIO"]
+          if os.environ.get("PACKAGE_PROXIES") == "true":
+              if scenario != "postgres":
+                  raise SystemExit("Package proxy mode requires PostgreSQL")
+              for key in ("package_go", "package_npm"):
+                  if results.get(key) != "fresh-download-pass":
+                      raise SystemExit(f"Missing uncached dependency evidence: {key}")
+              package_log = (base / "packages.log").read_text()
+              for route in (
+                  "/go/lab.invalid/private/message/@v/v1.0.0.zip",
+                  "/npm/awf-private-message/-/awf-private-message-1.0.0.tgz",
+              ):
+                  if "PACKAGE_FETCH " + route not in package_log.splitlines():
+                      raise SystemExit(f"Missing runner proxy fetch: {route}")
           if scenario == "postgres":
               for key, value in {
                   "postgres_integration": "pass",
@@ -291,7 +325,10 @@ jobs:
 
           collected = []
           missing = []
-          for name in ("results.log", "serial.log", "proxy/access.log"):
+          names = ["results.log", "serial.log", "proxy/access.log"]
+          if os.environ.get("PACKAGE_PROXIES") == "true":
+              names.append("packages.log")
+          for name in names:
               source = base / name
               if not source.is_file():
                   missing.append(name)
@@ -305,6 +342,7 @@ jobs:
               "run_id": os.environ["GITHUB_RUN_ID"],
               "commit": os.environ["GITHUB_SHA"],
               "scenario": os.environ["SCENARIO"],
+              "package_proxies": os.environ.get("PACKAGE_PROXIES") == "true",
               "awf_version": os.environ["AWF_VERSION"],
               "collected": collected,
               "missing": missing,

@@ -202,7 +202,8 @@ class ExperimentValidationTests(unittest.TestCase):
                 subprocess.run([sys.executable, "-c", collector["run"]], check=True,
                                env={**os.environ, "RUNNER_TEMP": directory,
                                     "GITHUB_RUN_ID": "12345", "GITHUB_SHA": "synthetic-sha",
-                                    "SCENARIO": "postgres", "AWF_VERSION": "v0.29.25"})
+                                    "SCENARIO": "postgres", "AWF_VERSION": "v0.29.25",
+                                    "PACKAGE_PROXIES": "false"})
                 destination = Path(directory) / "awf-synthetic-evidence"
                 manifest = json.loads((destination / "manifest.json").read_text())
                 self.assertEqual(manifest["scenario"], "postgres")
@@ -220,7 +221,8 @@ class ExperimentValidationTests(unittest.TestCase):
                         self.assertIn("https://blob.example/data?REDACTED#REDACTED", text)
                         self.assertIn("CONNECT quay.io:443 TCP_DENIED", text)
 
-    def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra="", scenario="http"):
+    def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra="", scenario="http",
+                       packages=None):
         with tempfile.TemporaryDirectory(
             prefix="awf-validation-", dir=os.environ["TMPDIR"]
         ) as directory:
@@ -232,13 +234,15 @@ class ExperimentValidationTests(unittest.TestCase):
                 + extra
             )
             (base / "serial.log").write_text(serial)
+            if packages is not None:
+                (base / "packages.log").write_text(packages)
             if proxy is not None:
                 (base / "proxy").mkdir()
                 (base / "proxy" / "access.log").write_text(proxy)
             return subprocess.run(
                 [sys.executable, "-c", self.assertions],
                 env={**os.environ, "RUNNER_TEMP": directory, "GITHUB_RUN_ID": "12345",
-                     "SCENARIO": scenario},
+                     "SCENARIO": scenario, "PACKAGE_PROXIES": "true" if packages is not None else "false"},
                 capture_output=True,
                 text=True,
             )
@@ -288,6 +292,19 @@ class ExperimentValidationTests(unittest.TestCase):
     def test_complete_report_passes(self):
         outcome = self.run_assertions()
         self.assertEqual(outcome.returncode, 0, outcome.stderr)
+
+    def test_package_mode_requires_clients_and_fetch_evidence(self):
+        values = {**RESULTS, **POSTGRES_RESULTS, "package_go": "fresh-download-pass",
+                  "package_npm": "fresh-download-pass"}
+        packages = ("PACKAGE_FETCH /go/lab.invalid/private/message/@v/v1.0.0.zip\n"
+                    "PACKAGE_FETCH /npm/awf-private-message/-/awf-private-message-1.0.0.tgz\n")
+        outcome = self.run_assertions(results=values, scenario="postgres", packages=packages)
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        for key in ("package_go", "package_npm", "postgres_integration"):
+            self.assert_rejected(results={**values, key: "fail"}, scenario="postgres", packages=packages)
+        for line in packages.splitlines():
+            self.assert_rejected(results=values, scenario="postgres", packages=line + "\n")
+        self.assert_rejected(results=values, scenario="http", packages=packages)
 
     def test_postgres_requires_all_database_evidence(self):
         values = {**RESULTS, **POSTGRES_RESULTS}

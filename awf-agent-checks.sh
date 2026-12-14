@@ -41,6 +41,9 @@ child_http() {
 
 main() {
   local version pull escape
+  if [[ "${PACKAGE_PROXIES:-false}" == true ]]; then
+    bash ./package-consumers.sh || return 1
+  fi
   result route "$ROUTE"
   result docker_cli "$(command -v docker || echo missing)"
   if version=$(docker version --format '{{.Server.Version}}' 2>&1); then

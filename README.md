@@ -90,6 +90,44 @@ The repository also includes **18 regression tests**, run in the workflow before
 python3 test_experiment.py -v
 ```
 
+## Package proxy coexistence gate
+
+**Implemented locally; hosted AWF validation pending.** Select `scenario=postgres`
+and enable `package_proxies` in the manual baseline workflow. No AI inference or
+customer credentials are used. Existing runs and the Copilot workflow are unchanged.
+
+The runner starts exact-route Go/npm proxies on ports 3000/3001. They inject an
+ephemeral synthetic bearer token when contacting a loopback-only upstream fixture.
+The token stays in the server process, not in command arguments, environment
+variables, workspace files, package metadata, or sandbox options. The public proxy
+routes contain no credentials and cannot forward arbitrary URLs or packages.
+This is a protocol fixture, not Bread Financial's actual proxy implementation.
+
+Inside one AWF invocation, Go and npm each use newly created empty caches. Offline
+resolution must fail; downloads through `host.docker.internal:3000` and `:3001`
+must then succeed, and both installed packages must execute with the expected
+value. The existing PostgreSQL/HTTP, egress, marker, and Ryuk checks run afterward
+in that same invocation. Both client success markers and runner-side archive-fetch
+records are required in addition to the original database evidence. Optional
+`packages.log` is retained in the sanitized artifact; it records only fixed routes.
+The runner proxy process is stopped when the AWF step exits.
+
+Only the two proxy ports are added to the existing explicit host-port list; the
+domain allowlist, guest Docker isolation, and AWF version remain unchanged. The
+Testcontainers binary is still built before AWF; this gate downloads separate
+synthetic packages inside AWF, not the complete customer dependency graph.
+
+Run the local checks with Go 1.25 or newer and Node/npm installed:
+
+```bash
+python3 -m unittest -v test_experiment test_agent_loop test_package_proxies
+```
+
+These checks do not establish credential confidentiality against arbitrary host
+inspection, supported rootless access, customer gotestkit compatibility, multi-service
+capacity, or the reader/detection/safe-output writer boundary. Those remain separate
+validation gates, along with an approved customer pilot and AWF owner review.
+
 ## PostgreSQL scenario
 
 **Live validation passed:** [run 49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721). The `postgres` option keeps the HTTP baseline and all network/marker assertions and additionally runs a Go integration test against two independently created PostgreSQL containers.
