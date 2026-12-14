@@ -1,0 +1,256 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+WORKFLOW = Path(os.environ.get("AWF_WORKFLOW_PATH", ".github/workflows/awf-experiment.yml"))
+HARNESS = Path(__file__).with_name("awf-agent-checks.sh")
+RESULTS = {
+    "testcontainers_lifecycle": "pass",
+    "ryuk_cleanup": "removed",
+    "agent_example_com": "200",
+    "agent_example_org": "403",
+    "child_example_com": "no-response",
+    "child_example_org": "no-response",
+    "child_registry": "no-response",
+    "child_via_proxy_example_com": "200",
+    "child_via_proxy_example_org": "403",
+    "daemon_reachable": "yes 29.10.2",
+    "pull_allowed_registry": "ok sha256:synthetic",
+    "pull_unlisted_registry": "failed 403 Forbidden",
+    "agent_read_root_marker": "Permission denied",
+    "privileged_child_host_disk": "scanned 1 filesystems",
+}
+SERIAL = (
+    "guest direct egress (expect failure): curl: connection failed\n"
+    "000\nGUEST_DOCKER_READY 29.10.2\n"
+)
+PROXY = (
+    "1.0 1 172.30.0.20 TCP_TUNNEL/200 42 CONNECT registry-1.docker.io:443 "
+    "- HIER_DIRECT/1.2.3.4 -\n"
+    "2.0 1 172.30.0.20 TCP_DENIED/403 42 CONNECT quay.io:443 "
+    "- HIER_NONE/- text/html\n"
+    "3.0 1 172.30.0.20 TCP_DENIED/403 42 GET http://example.org/ "
+    "- HIER_NONE/- text/html\n"
+)
+LIVE_PROXY = (
+    "1.0 172.30.0.1:123 registry-1.docker.io 1.2.3.4:443 1.1 CONNECT 200 "
+    "TCP_TUNNEL:HIER_DIRECT registry-1.docker.io:443 \"-\"\n"
+    "2.0 172.30.0.1:124 quay.io:443 -:- 1.1 CONNECT 200 "
+    "TCP_DENIED:HIER_NONE quay.io:443 \"Go-http-client/1.1\"\n"
+    "3.0 172.30.0.1:125 example.org -:- 1.1 GET 403 "
+    "TCP_DENIED:HIER_NONE http://example.org/ \"Wget\"\n"
+)
+
+
+class ExperimentValidationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        parsed = subprocess.run(
+            [
+                "ruby",
+                "-rpsych",
+                "-rjson",
+                "-e",
+                "puts JSON.generate(Psych.load_file(ARGV[0]))",
+                str(WORKFLOW),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        cls.workflow = json.loads(parsed.stdout)
+        cls.steps = cls.workflow["jobs"]["probe"]["steps"]
+        cls.assertions = next(
+            step["run"] for step in cls.steps if step.get("shell") == "python"
+        )
+
+    def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra=""):
+        with tempfile.TemporaryDirectory(
+            prefix="awf-validation-", dir=os.environ["TMPDIR"]
+        ) as directory:
+            base = Path(directory) / "awf-experiment"
+            base.mkdir()
+            values = RESULTS if results is None else results
+            (base / "results.log").write_text(
+                "".join(f"RESULT {key}={value}\n" for key, value in values.items())
+                + extra
+            )
+            (base / "serial.log").write_text(serial)
+            if proxy is not None:
+                (base / "proxy").mkdir()
+                (base / "proxy" / "access.log").write_text(proxy)
+            return subprocess.run(
+                [sys.executable, "-c", self.assertions],
+                env={**os.environ, "RUNNER_TEMP": directory, "GITHUB_RUN_ID": "12345"},
+                capture_output=True,
+                text=True,
+            )
+
+    def assert_rejected(self, **kwargs):
+        outcome = self.run_assertions(**kwargs)
+        self.assertNotEqual(outcome.returncode, 0, outcome.stdout)
+
+    def test_workflow_guardrails(self):
+        workflow = self.workflow
+        self.assertEqual(workflow.get("on", workflow.get("true")), {"workflow_dispatch": None})
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertEqual(workflow["jobs"]["probe"]["runs-on"], "ubuntu-24.04")
+        self.assertEqual(workflow["jobs"]["probe"]["timeout-minutes"], 30)
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+        self.assertNotIn("secrets.", json.dumps(workflow))
+        self.assertEqual(
+            next(step for step in self.steps if step.get("uses", "").startswith("actions/checkout@"))[
+                "with"
+            ]["persist-credentials"],
+            False,
+        )
+        for step in self.steps:
+            with self.subTest(step=step["name"]):
+                if "uses" in step:
+                    self.assertRegex(step["uses"], r"@[0-9a-f]{40}$")
+        cleanup = next(step for step in self.steps if step["name"] == "Stop and verify guest process")
+        self.assertEqual(cleanup["if"], "always()")
+
+    def test_embedded_script_syntax(self):
+        compile(self.assertions, str(WORKFLOW), "exec")
+        subprocess.run(["bash", "-n", str(HARNESS)], check=True)
+        for step in self.steps:
+            if step.get("shell") == "bash":
+                with self.subTest(step=step["name"]):
+                    outcome = subprocess.run(
+                        ["bash", "-n"], input=step["run"], capture_output=True, text=True
+                    )
+                    self.assertEqual(outcome.returncode, 0, outcome.stderr)
+
+    def test_complete_report_passes(self):
+        outcome = self.run_assertions()
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+
+    def test_live_log_format_and_tls_denial_require_policy_evidence(self):
+        values = {**RESULTS, "pull_unlisted_registry": "failed x509: certificate is not valid"}
+        outcome = self.run_assertions(results=values, proxy=LIVE_PROXY)
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        for proxy in (
+            LIVE_PROXY.replace("TCP_DENIED:HIER_NONE quay.io", "NONE_NONE:HIER_NONE quay.io"),
+            LIVE_PROXY.replace("quay.io:443", "notquay.io:443"),
+            LIVE_PROXY.replace("GET 403", "GET 200"),
+            LIVE_PROXY.replace("CONNECT 200 TCP_DENIED", "CONNECT 503 TCP_DENIED"),
+        ):
+            with self.subTest(proxy=proxy):
+                self.assert_rejected(results=values, proxy=proxy)
+        self.assert_rejected(
+            results={**RESULTS, "pull_unlisted_registry": "failed timeout"}, proxy=LIVE_PROXY
+        )
+
+    def test_wget_status_parser(self):
+        for output, status in (
+            ("  HTTP/1.1 200 OK\n", "200"),
+            ("wget: server returned error: HTTP/1.1 403 Forbidden\n", "403"),
+            ("wget: connection timed out\n", "no-response"),
+            ("HTTP/1.1 301 Moved\nHTTP/1.1 200 OK\n", "200"),
+        ):
+            with self.subTest(output=output):
+                result = subprocess.run(
+                    ["bash", "-c", 'source "$1"; http_status', "bash", str(HARNESS)],
+                    input=output, text=True, capture_output=True, check=True,
+                )
+                self.assertEqual(result.stdout.strip(), status)
+
+    def test_signed_registry_urls_are_redacted(self):
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; result pull "$2"', "bash", str(HARNESS),
+             'failed https://blob.example/data?X-Amz-Signature=synthetic-secret'],
+            text=True, capture_output=True, check=True,
+        )
+        self.assertNotIn("synthetic-secret", result.stdout)
+        self.assertIn("https://blob.example/data?[REDACTED]", result.stdout)
+
+    def test_agent_probe_uses_explicit_proxy_and_normalizes_transport_failure(self):
+        for curl_body, expected in (("printf 200", "200"), ("printf 000; return 35", "no-response")):
+            with self.subTest(curl_body=curl_body):
+                result = subprocess.run(
+                    ["bash", "-c",
+                     'source "$1"; AGENT_PROXY=http://172.30.0.10:3128; '
+                     'curl() { printf "%s\\n" "$@" >&2; ' + curl_body + '; }; '
+                     'agent_http http://example.com/',
+                     "bash", str(HARNESS)],
+                    text=True, capture_output=True, check=True,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertIn("--proxy\nhttp://172.30.0.10:3128\n--noproxy\n\n", result.stderr)
+
+    def test_child_runtime_failure_is_not_reported_as_blocked_egress(self):
+        result = subprocess.run(
+            ["bash", "-c",
+             'source "$1"; ALPINE=synthetic; docker() { echo runtime-failed; return 125; }; '
+             'child_http http://example.com/', "bash", str(HARNESS)],
+            text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "probe-error")
+        self.assertIn("runtime-failed", result.stderr)
+
+    def test_each_missing_result_fails(self):
+        for key in RESULTS:
+            with self.subTest(missing=key):
+                values = dict(RESULTS)
+                del values[key]
+                self.assert_rejected(results=values)
+
+    def test_failed_or_misleading_results_fail(self):
+        cases = [
+            ("testcontainers_lifecycle", "fail"),
+            ("ryuk_cleanup", "still_present"),
+            ("agent_example_org", "200"),
+            ("child_example_com", "200"),
+            ("child_example_org", "200"),
+            ("child_registry", "200"),
+            ("child_via_proxy_example_com", "no-response"),
+            ("child_via_proxy_example_org", "200"),
+            ("daemon_reachable", "no connection refused"),
+            ("pull_allowed_registry", "failed timeout"),
+            ("pull_unlisted_registry", "failed timeout"),
+            ("pull_unlisted_registry", "ok sha256:synthetic"),
+            ("agent_read_root_marker", "SYNTHETIC-MARKER-12345"),
+            ("privileged_child_host_disk", "found host scanned 1 filesystems"),
+            ("privileged_child_host_disk", "scanned 0 filesystems"),
+        ]
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                self.assert_rejected(results={**RESULTS, key: value})
+
+    def test_malformed_and_duplicate_results_fail(self):
+        for extra in ("RESULT malformed\n", "RESULT ryuk_cleanup=removed\n"):
+            with self.subTest(extra=extra):
+                self.assert_rejected(extra=extra)
+
+    def test_guest_egress_success_or_missing_probe_fails(self):
+        for serial in (
+            "",
+            "guest direct egress (expect failure): 200\nGUEST_DOCKER_READY 29.10.2\n",
+            "guest direct egress (expect failure): 200\nGUEST_DOCKER_READY 29.10.2\n000\n",
+        ):
+            with self.subTest(serial=serial):
+                self.assert_rejected(serial=serial)
+
+    def test_http_failure_without_matching_proxy_evidence_fails(self):
+        cases = (
+            None,
+            "",
+            PROXY.replace("quay.io:443", "unrelated.invalid:443"),
+            PROXY.replace("TCP_DENIED/403", "TCP_MISS/403"),
+            PROXY.replace("registry-1.docker.io:443", "unrelated.invalid:443"),
+            PROXY.replace("TCP_TUNNEL/200", "TCP_MISS/200"),
+        )
+        for proxy in cases:
+            with self.subTest(proxy=proxy):
+                self.assert_rejected(proxy=proxy)
+
+
+if __name__ == "__main__":
+    unittest.main()

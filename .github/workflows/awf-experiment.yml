@@ -1,5 +1,4 @@
-# Review-only draft. Install as .github/workflows/awf-experiment.yml in a
-# dedicated test repository with no repository/environment/organization secrets.
+# Synthetic experiment for a dedicated repository without valuable secrets.
 # Local assertion fixtures were validated before installation; see lab README.
 # Local tests validate the assertions, not live networking or isolation.
 # Based on Austen's synthetic proof, not a supported customer configuration:
@@ -26,12 +25,24 @@ jobs:
       RYUK: docker.io/testcontainers/ryuk@sha256:9f74979cb9d95b5dd3f695e567cd5cd1806a006895d80fa9002a9e68f607f495
       ALPINE: docker.io/library/alpine@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
     steps:
+      - name: Fetch lab harness at the dispatched commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
       - name: Fetch pinned synthetic experiment
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: austenstone/actions-playground
           ref: 36d8ac4b079b881c2e074428a3a88e85dda7f505
           persist-credentials: false
+          path: upstream
+
+      - name: Validate lab harness fixtures
+        shell: bash
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 test_experiment.py -v
 
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -40,7 +51,7 @@ jobs:
           cache: false
 
       - name: Build synthetic Testcontainers test
-        working-directory: awf-probe
+        working-directory: upstream/awf-probe
         shell: bash
         run: |
           set -euo pipefail
@@ -77,7 +88,7 @@ jobs:
           docker tag "$ALPINE" route-alpine:3.22
           docker save nginx:alpine testcontainers/ryuk:0.13.0 route-alpine:3.22 \
             > seed/images.tar
-          cp "$GITHUB_WORKSPACE/awf-probe/guest-user-data.yaml" seed/user-data
+          cp "$GITHUB_WORKSPACE/upstream/awf-probe/guest-user-data.yaml" seed/user-data
           printf 'instance-id: synthetic-guest\nlocal-hostname: synthetic-guest\n' \
             > seed/meta-data
           genisoimage -quiet -rock -volid cidata -output seed.iso seed
@@ -109,17 +120,18 @@ jobs:
           version: ${{ env.AWF_VERSION }}
 
       - name: Run synthetic checks inside AWF
-        working-directory: awf-probe
+        working-directory: upstream/awf-probe
         shell: bash
         env:
           AWF_IMAGE_TAG: ${{ steps.awf.outputs.image-tag }}
         run: |
           set -euo pipefail
           host_ports="12375,$(seq -s, 40000 40019)"
+          cp "$GITHUB_WORKSPACE/awf-agent-checks.sh" ./lab-checks.sh
           mkdir -p "$RUNNER_TEMP/awf-experiment/proxy"
           sudo -E env "PATH=$PATH" awf --legacy-security --enable-host-access \
             --allow-host-ports "$host_ports" \
-            --allow-domains example.com,docker.io,docker.com,cloudflarestorage.com \
+            --allow-domains example.com,docker.io,docker.com,cloudflarestorage.com,docker-images-prod.s3.dualstack.us-east-1.amazonaws.com \
             --proxy-logs-dir "$RUNNER_TEMP/awf-experiment/proxy" \
             --image-tag "$AWF_IMAGE_TAG" \
             --container-workdir "$PWD" \
@@ -129,9 +141,10 @@ jobs:
             --env ROUTE=vm-daemon-behind-awf \
             --env ALPINE=route-alpine:3.22 \
             --env CHILD_PROXY=http://10.0.2.100:3128 \
+            --env AGENT_PROXY=http://172.30.0.10:3128 \
             --env ALLOWED_PULL=docker.io/library/busybox:1.37 \
             --env DENIED_PULL=quay.io/prometheus/busybox:latest \
-            -- bash ./agent-checks.sh |
+            -- bash ./lab-checks.sh |
             tee "$RUNNER_TEMP/awf-experiment/results.log"
 
       - name: Assert reported outcomes
@@ -170,22 +183,28 @@ jobs:
               raise SystemExit("Allowed registry pull did not succeed")
           denied = results.get("pull_unlisted_registry", "")
           if not denied.startswith("failed ") or not re.search(
-              r"forbidden|403|access denied|blocked", denied, re.IGNORECASE
+              r"forbidden|403|access denied|blocked|x509:|certificate", denied, re.IGNORECASE
           ):
-              raise SystemExit("Unlisted registry lacks an explicit policy-denial result")
+              raise SystemExit("Unlisted registry did not fail with a recognized denial symptom")
           proxy_log = (base / "proxy" / "access.log").read_text()
-          if not re.search(
-              r"^.*\bTCP_DENIED/403\b[^\n]*\bquay\.io:443\b",
-              proxy_log,
-              re.MULTILINE,
+          events = []
+          for line in proxy_log.splitlines():
+              fields = line.split()
+              if len(fields) >= 9 and fields[6].isdigit():
+                  events.append((fields[7].split(":")[0], fields[6], fields[5], fields[8]))
+              elif len(fields) >= 7 and "/" in fields[3]:
+                  outcome, status = fields[3].split("/", 1)
+                  events.append((outcome, status, fields[5], fields[6]))
+          if not any(
+              outcome == "TCP_DENIED" and status in {"200", "403"}
+              and method == "CONNECT" and target == "quay.io:443"
+              for outcome, status, method, target in events
           ):
               raise SystemExit("No Squid policy-denial evidence for the unlisted registry")
-          if not re.search(
-              r"^.*\bTCP_TUNNEL/200\b[^\n]*\bregistry-1\.docker\.io:443\b",
-              proxy_log,
-              re.MULTILINE,
-          ):
+          if ("TCP_TUNNEL", "200", "CONNECT", "registry-1.docker.io:443") not in events:
               raise SystemExit("No Squid tunnel evidence for the allowed registry")
+          if ("TCP_DENIED", "403", "GET", "http://example.org/") not in events:
+              raise SystemExit("No Squid policy-denial evidence for the HTTP probes")
           marker = f"SYNTHETIC-MARKER-{os.environ['GITHUB_RUN_ID']}"
           if "agent_read_root_marker" not in results:
               raise SystemExit("Missing agent marker probe")
