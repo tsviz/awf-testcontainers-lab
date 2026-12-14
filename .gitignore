@@ -1,0 +1,4 @@
+.agent-go/
+.agent-go-build/
+.agent-verified/
+__pycache__/

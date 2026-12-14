@@ -1,0 +1,100 @@
+name: Agent-loop deterministic preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synthetic-awf-guest-docker
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SCENARIO: postgres
+      GOPATH: ${{ github.workspace }}/.agent-go
+      GOCACHE: ${{ github.workspace }}/.agent-go-build
+    steps:
+      - name: Fetch lab
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned guest source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: austenstone/actions-playground
+          ref: 36d8ac4b079b881c2e074428a3a88e85dda7f505
+          path: upstream
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Validate fixtures and populate offline Go dependencies
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest -v test_experiment test_agent_loop
+          cd agent-loop
+          go mod download
+          test -z "$(gofmt -l ./*.go)"
+      - name: Prepare and boot guest
+        run: |
+          set -euo pipefail
+          bash scripts/guest-vm.sh prepare
+          bash scripts/guest-vm.sh start
+      - name: Install pinned AWF
+        id: fixture_awf
+        uses: github/gh-aw-firewall@3381f70dbeb470e488e07b02e2672bafbbef0dd0
+        with:
+          version: v0.29.25
+      - name: Require actual database failure and snapshot immutable files
+        env:
+          AWF_IMAGE_TAG: ${{ steps.fixture_awf.outputs.image-tag }}
+        run: |
+          set -euo pipefail
+          bash scripts/agent-negative-control.sh
+          sudo python3 scripts/agent-evidence.py snapshot \
+            "$GITHUB_WORKSPACE" "/root/awf-agent-loop-$GITHUB_RUN_ID"
+      - name: Apply explicit scripted control repair - not an AI agent
+        shell: python
+        run: |
+          from pathlib import Path
+          path = Path("agent-loop/payload.go")
+          before = "strings.ToUpper(strings.TrimSpace(value))"
+          source = path.read_text()
+          if source.count(before) != 1:
+              raise SystemExit("Deliberately broken application fixture has changed")
+          path.write_text(source.replace(before, "strings.TrimSpace(value)"))
+      - name: Verify unchanged tests and re-run staged source inside AWF
+        env:
+          AWF_IMAGE_TAG: ${{ steps.fixture_awf.outputs.image-tag }}
+        run: |
+          set -euo pipefail
+          sudo python3 "/root/awf-agent-loop-$GITHUB_RUN_ID/verify.py" verify \
+            "$GITHUB_WORKSPACE" "/root/awf-agent-loop-$GITHUB_RUN_ID" \
+            "$RUNNER_TEMP/agent-loop-results"
+          bash scripts/run-agent-test-awf.sh .agent-verified |
+            tee "$RUNNER_TEMP/agent-loop-results/after.log"
+          grep -Fxq AGENT_LOOP_DB_PASS "$RUNNER_TEMP/agent-loop-results/after.log"
+      - name: Stop and verify guest process
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/awf-experiment/guest.pid" ]]; then
+            bash scripts/guest-vm.sh stop
+          fi
+      - name: Save synthetic control evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-loop-control-evidence
+          path: ${{ runner.temp }}/agent-loop-results/
+          if-no-files-found: warn
+          retention-days: 7

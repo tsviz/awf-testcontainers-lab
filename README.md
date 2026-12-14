@@ -97,7 +97,7 @@ The database uses only a synthetic password and plaintext PostgreSQL on the disp
 
 This establishes a working synthetic mechanism, not a complete customer solution:
 
-- No full gh-aw compilation or Copilot CLI edit-test-fix loop was exercised.
+- The gh-aw/Copilot workflow now compiles, but its live edit-test-fix loop has not run. See the agent-loop experiment below.
 - No real GitHub App credentials or credentialed package proxies were configured. Credential separation is not established by this run.
 - The HTTP and PostgreSQL workloads are synthetic. Kafka and customer integration suites remain untested.
 - Remote Docker bind mounts resolve on the guest daemon's filesystem, not the agent's filesystem. This scenario uses embedded migrations/fixtures; arbitrary customer fixture/source-file mounts still need design and validation.
@@ -106,3 +106,67 @@ This establishes a working synthetic mechanism, not a complete customer solution
 - The legacy host-access mode, unauthenticated guest Docker API exposure, version differences, and network policy need engineering review before any production recommendation.
 
 The next validation gate is the real gh-aw/Copilot CLI feedback loop: the agent must receive an integration-test failure, edit the application or migration, and rerun successfully before opening a PR. The scripted SQL recovery above is not evidence that an agent can do this. That experiment also needs a separately reviewed authentication setup and the actual credential/package-proxy requirements.
+
+## Agent-loop experiment
+
+Two new manual workflows separate infrastructure validation from actual AI execution:
+
+| Workflow | Purpose | Current evidence |
+| --- | --- | --- |
+| [Agent-loop deterministic preflight](.github/workflows/agent-preflight.yml) | Real PostgreSQL failure, explicitly scripted application repair, unchanged-test verification, and a fresh AWF test | Implemented; live result pending |
+| [Copilot Testcontainers edit-test-fix](.github/workflows/copilot-agent-loop.md) | Copilot CLI itself observes the failure, edits only the application, and reruns the integration test | Compiled; live inference blocked until a Copilot credential is added |
+
+The application in [agent-loop/payload.go](agent-loop/payload.go) intentionally uppercases its input. The [integration test](agent-loop/payload_test.go) creates PostgreSQL through Testcontainers, uses the dynamically published port, creates a table, writes the application-produced payload, and reads it back. Its specification requires trimming whitespace **without changing case**. Connection/setup errors do not count as the expected negative control: the initial test must fail with the exact database-payload mismatch.
+
+The prompt requires the agent to execute `bash scripts/agent-test.sh` before and after editing. Only that child command exports the guest `DOCKER_HOST`; it must not be a job environment variable because AWF's own infrastructure needs the host Docker daemon. Dependencies are downloaded before sandbox execution and tests use `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, and read-only module mode. The sum file and transitive OpenTelemetry pins keep the fixture compatible with Go 1.25 rather than silently upgrading toolchains.
+
+Before the agent starts, trusted host setup records all tracked-file hashes and copies the original Go module/tests plus the verifier into a root-only directory. Afterward, the protected verifier requires `payload.go` to be the only changed tracked file. It stages the original module/tests with the changed application, excluding extra source files. **The final compilation and test execute inside a fresh AWF invocation, not directly on the host.** This is a focused integrity control, not a general adversarial-agent certification.
+
+Artifacts contain the application patch, integrity metadata, and final synthetic test log. The deterministic workflow also saves its initial failure log. Neither workflow opens a PR, pushes changes, or posts issues/comments. Automatic gh-aw issue creation, no-op issue reporting, missing-tool/data/incomplete reporting, and failed-job issue reporting are explicitly disabled; regression tests check generated job permissions.
+
+### Run the deterministic preflight
+
+1. Open **Actions > Agent-loop deterministic preflight > Run workflow**.
+2. Require the exact initial payload mismatch, the explicitly scripted repair, the immutable-file gate, `AGENT_LOOP_DB_PASS` in the final AWF run, and guest shutdown.
+3. This validates the fixture and control path only. **It does not prove that Copilot performed an interactive repair.**
+
+### Enable the actual Copilot run
+
+This personal repository currently has no Copilot inference credential. Add **`COPILOT_GITHUB_TOKEN`** directly in **Settings > Secrets and variables > Actions**. Use a fine-grained PAT owned by a Copilot-licensed personal account, with **Account permissions > Copilot Requests > Read**, following the [pinned gh-aw authentication documentation](https://github.com/github/gh-aw/blob/v1.2.2/docs/src/content/docs/reference/auth.mdx). Do not paste credentials into chat or commit them. The organization-billed `copilot-requests: write` alternative is not assumed to work for this personal repo.
+
+Then manually dispatch **Copilot Testcontainers edit-test-fix**. The host precheck refuses a missing credential before VM provisioning. Acceptance requires:
+
+- The Copilot transcript itself shows the initial real integration failure, application edit, and successful rerun.
+- The protected file-integrity gate and independent final AWF test pass.
+- Guest cleanup passes. No PR or GitHub content write occurs.
+
+The compiled launcher excludes the real `COPILOT_GITHUB_TOKEN` from the agent environment and uses gh-aw's credential-proxy machinery. **This is static wiring evidence, not validation of customer GitHub App keys or package-proxy credentials.** No App credential is introduced by this experiment.
+
+### Version and runtime caveats
+
+- gh-aw/compiler/framework actions: `v1.2.2`, immutable revision `399a445fe2d8926c616b54b1b82a16b5b2be4445`.
+- Copilot CLI: the compiler's reviewed default pin, `1.0.103`; CLI driver, not the SDK driver.
+- AWF: `v0.29.25`, not the customer's `v0.29.11`.
+- The supported `docker-sudo-iptables` profile is used to express this **experimental** guest-access topology. No sandbox opt-out or hand-edited compiled YAML is used.
+- The compiler merges host-access defaults **80, 443, 8080** with the 21 explicit guest ports. The compiled agent therefore has a broader host-port allowance than the raw baseline. Do not present it as an identical 21-port boundary.
+- The gh-aw default network group is retained for engine/framework traffic, plus the synthetic registry domains. This is not a validated customer production allowlist.
+- The framework emits separate activation/conclusion/detection/output jobs. The Copilot experiment can incur inference and runner charges; its configured agent limits are 20 turns, 10 AI credits, and 30 minutes. No cost or security guarantee is implied.
+
+The existing baseline now calls the same guest prepare/start helper; its HTTP/PostgreSQL workloads and outcome assertions remain unchanged.
+
+Local checks, from the repository root:
+
+```bash
+python3 -m unittest -v test_experiment test_agent_loop
+cd agent-loop
+GOTOOLCHAIN=local go test -mod=readonly -run '^$' ./...
+```
+
+Recompile Markdown with the checksum-verified gh-aw `v1.2.2` CLI:
+
+```bash
+gh-aw compile copilot-agent-loop \
+  --gh-aw-ref 399a445fe2d8926c616b54b1b82a16b5b2be4445 --no-check-update
+```
+
+The compiled lock file and generated `.gitattributes` are committed. New custom actions are the same already-tested, immutable checkout/Go/AWF pins plus the official pinned upload action. Compilation's action approval was reviewed for this synthetic lab; it does not certify third-party code or customer production suitability. No inference credential was created, extracted, or stored in source.
