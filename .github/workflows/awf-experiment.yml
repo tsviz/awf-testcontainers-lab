@@ -49,6 +49,9 @@ jobs:
       SCENARIO: ${{ inputs.scenario }}
       PACKAGE_PROXIES: ${{ inputs.package_proxies }}
       VERIFICATION_CONTRACT: ${{ inputs.verification_contract }}
+      GOPATH: ${{ github.workspace }}/.agent-go
+      GOMODCACHE: ${{ github.workspace }}/.agent-go/pkg/mod
+      GOCACHE: ${{ github.workspace }}/.agent-go-build
     steps:
       - name: Fetch lab harness at the dispatched commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -176,6 +179,7 @@ jobs:
             --env PACKAGE_PROXIES="$PACKAGE_PROXIES" \
             --env VERIFICATION_CONTRACT="$VERIFICATION_CONTRACT" \
             --env GOPATH="$(go env GOPATH)" \
+            --env GOMODCACHE="$(go env GOMODCACHE)" \
             --env GOCACHE="$(go env GOCACHE)" \
             --env ALPINE=route-alpine:3.22 \
             --env CHILD_PROXY=http://10.0.2.100:3128 \

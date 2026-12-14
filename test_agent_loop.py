@@ -25,6 +25,17 @@ def yaml_document(path, frontmatter=False):
 
 
 class ContractValidationTests(unittest.TestCase):
+    def test_build_and_awf_share_workspace_module_cache(self):
+        workflow = yaml_document(ROOT / ".github/workflows/awf-experiment.yml")
+        job = workflow["jobs"]["probe"]
+        self.assertEqual(job["env"]["GOPATH"], "${{ github.workspace }}/.agent-go")
+        self.assertEqual(job["env"]["GOMODCACHE"], "${{ github.workspace }}/.agent-go/pkg/mod")
+        self.assertEqual(job["env"]["GOCACHE"], "${{ github.workspace }}/.agent-go-build")
+        launch = next(step["run"] for step in job["steps"]
+                      if step["name"] == "Run synthetic checks inside AWF")
+        for variable in ("GOPATH", "GOMODCACHE", "GOCACHE"):
+            self.assertIn(f'--env {variable}="$(go env {variable})"', launch)
+
     def run_contract(self, *, build_exit=0, negative_exit=1, positive_exit=0,
                      negative_log="CONTRACT_EXPECTED_SQLSTATE_42703\nCONTRACT_TEARDOWN_PASS\n",
                      positive_log="CONTRACT_INTEGRATION_PASS\nCONTRACT_TEARDOWN_PASS\n",
