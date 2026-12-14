@@ -78,6 +78,50 @@ class ExperimentValidationTests(unittest.TestCase):
             step["run"] for step in cls.steps if step["name"] == "Assert reported outcomes"
         )
 
+    def test_guest_bootstrap_diagnostics(self):
+        source = Path("scripts/guest-vm.sh").read_text()
+        transform = source.split("<<'RUBY'\n", 1)[1].split("\nRUBY\n", 1)[0]
+        subprocess.run(["bash", "-n", "scripts/guest-vm.sh"], check=True)
+        for exit_code in (0, 42):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as directory:
+                config_path = Path(directory) / "user-data"
+                bootstrap = (
+                    "#!/usr/bin/env bash\nset -euo pipefail\n"
+                    f"bash -c 'exit {exit_code}'\n"
+                    "printf 'BOOTSTRAP_COMPLETED\\n'\n"
+                )
+                config = {"write_files": [{"path": "/usr/local/sbin/start-guest-docker",
+                                           "permissions": "0755", "content": bootstrap}],
+                          "runcmd": [["bash", "/usr/local/sbin/start-guest-docker"]]}
+                config_path.write_text(json.dumps(config))
+                subprocess.run(["ruby", "-rpsych", "-", str(config_path)], input=transform,
+                               text=True, check=True)
+                parsed = subprocess.run(
+                    ["ruby", "-rpsych", "-rjson", "-e",
+                     "puts JSON.generate(Psych.load_file(ARGV[0]))", str(config_path)],
+                    capture_output=True, text=True, check=True)
+                transformed = json.loads(parsed.stdout)
+                self.assertEqual(transformed["runcmd"], config["runcmd"])
+                self.assertEqual(transformed["write_files"][0]["permissions"], "0755")
+                tools = Path(directory) / "bin"
+                tools.mkdir()
+                tail = tools / "tail"
+                tail.write_text("#!/usr/bin/env bash\nprintf 'SYNTHETIC_DOCKER_LOG\\n'\nexit 9\n")
+                tail.chmod(0o755)
+                outcome = subprocess.run(
+                    ["bash", "-c", transformed["write_files"][0]["content"]],
+                    env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
+                    capture_output=True, text=True, timeout=5)
+                self.assertEqual(outcome.returncode, exit_code, outcome.stderr)
+                if exit_code:
+                    self.assertIn("GUEST_BOOTSTRAP_FAILED exit=42 line=", outcome.stdout)
+                    self.assertIn("command=bash -c 'exit 42'", outcome.stdout)
+                    self.assertIn("SYNTHETIC_DOCKER_LOG", outcome.stdout)
+                    self.assertNotIn("BOOTSTRAP_COMPLETED", outcome.stdout)
+                else:
+                    self.assertIn("BOOTSTRAP_COMPLETED", outcome.stdout)
+                    self.assertNotIn("GUEST_BOOTSTRAP_FAILED", outcome.stdout)
+
     def test_cancellation_checkpoint_and_cleanup(self):
         events = self.workflow.get("on", self.workflow.get("true"))
         settings = events["workflow_dispatch"]["inputs"]["validation_mode"]

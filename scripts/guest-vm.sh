@@ -46,6 +46,28 @@ HASHES
     fi
     docker save "${images[@]}" > seed/images.tar
     cp "$GITHUB_WORKSPACE/upstream/awf-probe/guest-user-data.yaml" seed/user-data
+    ruby -rpsych - seed/user-data <<'RUBY'
+config = Psych.load_file(ARGV.fetch(0))
+bootstrap = config.fetch("write_files").find do |entry|
+  entry.fetch("path") == "/usr/local/sbin/start-guest-docker"
+end
+content = bootstrap.fetch("content")
+original = "set -euo pipefail\n"
+abort "Unexpected guest bootstrap header" unless content.scan(original).length == 1
+content.sub!(original, <<~'BASH')
+  set -Eeuo pipefail
+  guest_bootstrap_failed() {
+    bootstrap_exit="$1"
+    trap - ERR
+    printf 'GUEST_BOOTSTRAP_FAILED exit=%s line=%s command=%s\n' "$bootstrap_exit" "$2" "$3"
+    printf 'GUEST_DOCKER_LOG_TAIL (last 80 lines, if available)\n'
+    tail -n 80 /var/log/guest-docker.log 2>/dev/null || true
+    exit "$bootstrap_exit"
+  }
+  trap 'guest_bootstrap_failed "$?" "$LINENO" "$BASH_COMMAND"' ERR
+BASH
+File.write(ARGV.fetch(0), "#cloud-config\n" + Psych.dump(config))
+RUBY
     cat >> seed/user-data <<'CONTROL'
 bootcmd:
   - printf 'SYNTHETIC-GUEST-CONTROL\n' > /root/.awf-guest-control

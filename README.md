@@ -80,7 +80,7 @@ An early setup failure can produce only a manifest listing missing logs.
 
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **17 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, and cancellation checkpoint/process cleanup. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **18 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
@@ -117,6 +117,14 @@ Cancel the run while that step is active, then require a cancelled run conclusio
 
 **Live cancellation check passed:** [run 49325994049](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49325994049), at commit `7b01fe05be45ceb3bbebf5869c06bf4bcbd23287`, was manually cancelled at the live-guest checkpoint on 2026-12-14. The checkpoint emitted `CANCELLATION_READY guest_pid=7737` at 15:48:40 UTC. Cancellation reached the step at 15:49:10 UTC, and cleanup emitted `GUEST_STOP_VERIFIED pid=7737` at 15:49:11 UTC after checking that the process no longer existed. The overall run and checkpoint concluded `cancelled`; guest shutdown, collection, and upload concluded `success`. AWF installation and workload execution were skipped. The downloaded [evidence artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49325994049/artifacts/16775350631) contained exactly `serial.log` and the matching `manifest.json`; `results.log` and `proxy/access.log` were correctly listed as missing. It expires on 2026-12-21. This establishes this one cancellation path, not reliability across every cancellation phase.
 
+### Repeatability attempt
+
+On 2026-12-14, a planned three-run, sequential PostgreSQL baseline check stopped after its first attempt, [run 49327916327](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49327916327), at unchanged commit `b3c91a4f10c4d298f5535a55a34baebfbd62d8a8` with `scenario=postgres` and `validation_mode=normal`. Guest preparation passed, but the boot step exhausted its 300-second readiness wait and exited `124`. The retained serial log shows the guest OS booting, followed by cloud-init reporting `Failed to run module scripts_user` at 15:57:07 UTC, about 19 seconds after guest boot. `GUEST_DOCKER_READY` was absent. The failing bootstrap command and its underlying error are not established by this log; this is not evidence that the guest merely needed a longer timeout.
+
+AWF installation, workloads, and outcome assertions were skipped, so no database or network-policy pass is claimed. Cleanup succeeded and emitted `GUEST_STOP_VERIFIED pid=7693` at 16:01:47 UTC. The downloaded [evidence artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49327916327/artifacts/16776606769) contained exactly `serial.log` and `manifest.json`; its run, commit, scenario, and AWF version matched, and it correctly listed `results.log` and `proxy/access.log` as missing. No second or third run was dispatched. Repeatability remains unvalidated.
+
+Guest preparation now injects an error trap into the copied, pinned cloud-init bootstrap using Ruby/Psych. A failed command reports `GUEST_BOOTSTRAP_FAILED` with its exit status, line, and command, followed by at most 80 lines of the guest Docker log if available. The original exit status is preserved even if log collection fails. These diagnostics are limited to this credential-free synthetic bootstrap, not a general-purpose secret-safe logger. Readiness timeouts, image pins, network restrictions, and cleanup are unchanged. A new diagnostic baseline must establish the next observation before another repeatability series.
+
 ## Limits and next validation gates
 
 This establishes a working synthetic mechanism, not a complete customer solution:
@@ -129,7 +137,7 @@ This establishes a working synthetic mechanism, not a complete customer solution
 - Raw block-device inspection, cancellation during provisioning/AWF execution, parallel workloads, port exhaustion, registry redirect variation, and repeated-run reliability remain unvalidated. Post-boot checkpoint cancellation cleanup passed once as documented above.
 - The legacy host-access mode, unauthenticated guest Docker API exposure, version differences, and network policy need engineering review before any production recommendation.
 
-The sanitized baseline evidence artifact passed end-to-end validation in [run 49323490047](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49323490047), and post-boot cancellation cleanup passed in [run 49325994049](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49325994049). The next bounded infrastructure gate is repeated-run reliability. Other cancellation phases, real credential/package-proxy requirements, customer suites, and production suitability require separate design and review. The workflows intentionally do not open PRs.
+The sanitized baseline evidence artifact passed end-to-end validation in [run 49323490047](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49323490047), and post-boot cancellation cleanup passed in [run 49325994049](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49325994049). The repeated-run gate stopped on its first attempt as documented above; diagnose guest bootstrap before repeating it. Other cancellation phases, real credential/package-proxy requirements, customer suites, and production suitability require separate design and review. The workflows intentionally do not open PRs.
 
 ## Agent-loop experiment
 
