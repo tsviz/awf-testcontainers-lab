@@ -8,6 +8,8 @@ Experimental Testcontainers execution through an isolated guest Docker daemon wi
 
 **Latest infrastructure validation:** the [three-run PostgreSQL series](#three-run-repeatability-check) passed 3/3 sequential runs from unchanged commit `2594c8e85a332007e17f18897455af86e430778b`, with the original assertions replayed against downloaded evidence and guest shutdown verified for every run. The separate [post-boot cancellation check](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49325994049) also passed its cleanup and evidence gates. These are bounded synthetic checks, not production qualification; the earlier intermittent bootstrap failure remains unexplained. See [limits and next validation gates](#limits-and-next-validation-gates) before extending this configuration.
 
+**Package-proxy fidelity gate passed:** [run 49345628609](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49345628609) downloaded fresh synthetic Go/npm packages through runner-side ports 3000/3001, then passed both PostgreSQL cycles and the existing isolation checks in the same AWF invocation. See [scope and retained evidence](#package-proxy-coexistence-gate). This is not yet a customer-equivalent workflow or a supported deployment.
+
 [Shared guest-setup regression: 49304777068](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304777068) passed after the shared guest-setup extraction, at commit `664b8de6f20f6c74dcf81dda2db4fb71b32f2ba5`. Both PostgreSQL cycles, the HTTP test, network/marker assertions, Ryuk cleanup, and guest shutdown passed. The separate [agent-loop deterministic preflight](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) also passed. **Neither of these earlier runs used an AI agent.**
 
 [PostgreSQL run 49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721) also passed on **2026-12-14 UTC**, using commit `6e5a07553f992b603d226374e0fc67219990d2ba`. It included both database cycles, the original HTTP service test, all network/marker assertions, and cleanup. See the PostgreSQL scenario below.
@@ -84,7 +86,7 @@ An early setup failure can produce only a manifest listing missing logs.
 
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **18 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **19 baseline regression tests plus two package-proxy tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, package evidence, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
@@ -92,7 +94,19 @@ python3 test_experiment.py -v
 
 ## Package proxy coexistence gate
 
-**Implemented locally; hosted AWF validation pending.** Select `scenario=postgres`
+**Hosted validation passed on 2026-12-14:** [run 49345628609](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49345628609)
+at commit `a82b0760094576448a11c15d2b02924292a4e7ae` completed in 4m 32s.
+Both fresh-download client markers and upstream archive fetches were present.
+Both PostgreSQL cycles, SQL failure/recovery, HTTP/network/marker checks, and Ryuk
+cleanup passed; the numeric guest shutdown marker was `GUEST_STOP_VERIFIED pid=8368`.
+The downloaded [artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49345628609/artifacts/16788562539)
+contained exactly the five expected files with matching identity and no missing logs.
+Replaying the original assertions against those files passed. Evidence expires
+2026-12-21T17:21:08Z. All 31 local regressions passed; the baseline workflow ran its
+21 relevant tests successfully. No AI inference was used. This is one successful
+coexistence run, not repeatability or customer qualification.
+
+Select `scenario=postgres`
 and enable `package_proxies` in the manual baseline workflow. No AI inference or
 customer credentials are used. Existing runs and the Copilot workflow are unchanged.
 
