@@ -66,9 +66,19 @@ Other corrections include portable BusyBox HTTP status parsing, explicit agent p
 3. Launch one run and inspect the `Validate lab harness fixtures`, `Assert reported outcomes`, and `Stop and verify guest process` steps.
 4. Review the `RESULT` output and guest/proxy diagnostics. Missing or incorrect required evidence fails the job.
 
+New baseline runs also upload a `synthetic-evidence-<scenario>-<attempt>` artifact
+with seven-day retention, including after failed checks. It contains only
+`results.log`, `serial.log`, `proxy/access.log`, and a `manifest.json` recording
+the run ID, dispatched commit, scenario, AWF version, and collected/missing logs.
+URL user information is removed, and URL query strings and fragments are
+redacted before upload. VM disks and arbitrary proxy/credential files are not
+included. This is narrowly scoped synthetic legacy evidence, not a general
+secret scrubber or a replacement for complete native AWF session evidence.
+An early setup failure can produce only a manifest listing missing logs.
+
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **15 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, and scenario-specific PostgreSQL evidence. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **16 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, and scenario-specific PostgreSQL evidence. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
@@ -172,6 +182,7 @@ The compiled launcher excludes the real `COPILOT_GITHUB_TOKEN` from the agent en
 - gh-aw/compiler/framework actions: `v1.2.2`, immutable revision `399a445fe2d8926c616b54b1b82a16b5b2be4445`.
 - Copilot CLI: the compiler's reviewed default pin, `1.0.103`; CLI driver, not the SDK driver.
 - AWF: `v0.29.25`, not the customer's `v0.29.11`.
+- The agent and detection installers explicitly pin the SHA256 of `checksums.txt` to `e8b5d99f400951a9e033b093481084d1492fbe53f2292f3c60618ed1fb492bfe`. On 2026-12-14, `gh attestation verify` authenticated this manifest using the release's `awf-release-provenance.sigstore.jsonl`, restricted to repository `github/gh-aw-firewall` and signer workflow `github/gh-aw-firewall/.github/workflows/release.yml`. This fixes the missing reviewed-pin failure in [run 49314202590](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49314202590) without disabling checksum verification or changing AWF versions; live verification of the fix is pending.
 - The supported `docker-sudo-iptables` profile is used to express this **experimental** guest-access topology. No sandbox opt-out or hand-edited compiled YAML is used.
 - The compiler merges host-access defaults **80, 443, 8080** with the 21 explicit guest ports. The compiled agent therefore has a broader host-port allowance than the raw baseline. Do not present it as an identical 21-port boundary.
 - The gh-aw default network group is retained for engine/framework traffic, plus the synthetic registry domains. This is not a validated customer production allowlist.

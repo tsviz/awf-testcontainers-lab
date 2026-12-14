@@ -75,6 +75,50 @@ class ExperimentValidationTests(unittest.TestCase):
             step["run"] for step in cls.steps if step.get("shell") == "python"
         )
 
+    def test_sanitized_evidence_collection(self):
+        collector = next(step for step in self.steps
+                         if step["name"] == "Collect sanitized synthetic evidence")
+        upload = next(step for step in self.steps
+                      if step["name"] == "Save synthetic experiment evidence")
+        self.assertEqual(collector["if"], "always()")
+        self.assertEqual(upload["if"], "always()")
+        self.assertEqual(upload["with"]["retention-days"], 7)
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        for available in (True, False):
+            with self.subTest(available=available), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory) / "awf-experiment"
+                base.mkdir()
+                (base / "guest.img").write_text("must-not-upload")
+                (base / "credentials.json").write_text("must-not-upload")
+                if available:
+                    (base / "proxy").mkdir()
+                    for name in ("results.log", "serial.log", "proxy/access.log"):
+                        (base / name).write_text(
+                            'GET https://blob.example/data?signature=synthetic-secret#private-fragment\n'
+                            'GET https://synthetic-user:synthetic-password@blob.example/data\n'
+                            'CONNECT quay.io:443 TCP_DENIED\n'
+                        )
+                subprocess.run([sys.executable, "-c", collector["run"]], check=True,
+                               env={**os.environ, "RUNNER_TEMP": directory,
+                                    "GITHUB_RUN_ID": "12345", "GITHUB_SHA": "synthetic-sha",
+                                    "SCENARIO": "postgres", "AWF_VERSION": "v0.29.25"})
+                destination = Path(directory) / "awf-synthetic-evidence"
+                manifest = json.loads((destination / "manifest.json").read_text())
+                self.assertEqual(manifest["scenario"], "postgres")
+                self.assertEqual(len(manifest["collected"]), 3 if available else 0)
+                self.assertEqual(len(manifest["missing"]), 0 if available else 3)
+                self.assertFalse((destination / "guest.img").exists())
+                self.assertFalse((destination / "credentials.json").exists())
+                if available:
+                    for name in manifest["collected"]:
+                        text = (destination / name).read_text()
+                        self.assertNotIn("synthetic-secret", text)
+                        self.assertNotIn("private-fragment", text)
+                        self.assertNotIn("synthetic-user", text)
+                        self.assertNotIn("synthetic-password", text)
+                        self.assertIn("https://blob.example/data?REDACTED#REDACTED", text)
+                        self.assertIn("CONNECT quay.io:443 TCP_DENIED", text)
+
     def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra="", scenario="http"):
         with tempfile.TemporaryDirectory(
             prefix="awf-validation-", dir=os.environ["TMPDIR"]
@@ -131,6 +175,8 @@ class ExperimentValidationTests(unittest.TestCase):
         compile(self.assertions, str(WORKFLOW), "exec")
         subprocess.run(["bash", "-n", str(HARNESS)], check=True)
         for step in self.steps:
+            if step.get("shell") == "python":
+                compile(step["run"], step["name"], "exec")
             if step.get("shell") == "bash":
                 with self.subTest(step=step["name"]):
                     outcome = subprocess.run(

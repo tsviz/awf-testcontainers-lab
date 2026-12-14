@@ -243,3 +243,53 @@ jobs:
           if [[ -f awf-experiment/proxy/access.log ]]; then
             tail -80 awf-experiment/proxy/access.log
           fi
+
+      - name: Collect sanitized synthetic evidence
+        if: always()
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          from pathlib import Path
+          from urllib.parse import urlsplit, urlunsplit
+
+          base = Path(os.environ["RUNNER_TEMP"]) / "awf-experiment"
+          destination = Path(os.environ["RUNNER_TEMP"]) / "awf-synthetic-evidence"
+          destination.mkdir(parents=True, exist_ok=True)
+          def redact_url(match):
+              parts = urlsplit(match.group())
+              return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path,
+                                 "REDACTED" if parts.query else "",
+                                 "REDACTED" if parts.fragment else ""))
+
+          collected = []
+          missing = []
+          for name in ("results.log", "serial.log", "proxy/access.log"):
+              source = base / name
+              if not source.is_file():
+                  missing.append(name)
+                  continue
+              target = destination / name
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_text(re.sub(r'https?://[^\s"<>]+', redact_url,
+                                       source.read_text(errors="replace")))
+              collected.append(name)
+          (destination / "manifest.json").write_text(json.dumps({
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "commit": os.environ["GITHUB_SHA"],
+              "scenario": os.environ["SCENARIO"],
+              "awf_version": os.environ["AWF_VERSION"],
+              "collected": collected,
+              "missing": missing,
+              "scope": "Synthetic legacy logs only; not security certification",
+          }, indent=2) + "\n")
+
+      - name: Save synthetic experiment evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-evidence-${{ inputs.scenario }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/awf-synthetic-evidence/
+          if-no-files-found: error
+          retention-days: 7

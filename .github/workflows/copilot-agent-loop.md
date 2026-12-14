@@ -30,6 +30,7 @@ sandbox:
   agent:
     id: awf
     version: v0.29.25
+    checksums-sha256: e8b5d99f400951a9e033b093481084d1492fbe53f2292f3c60618ed1fb492bfe
     runtime: docker-sudo-iptables
     allow-host-ports: [12375, 40000, 40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008, 40009, 40010, 40011, 40012, 40013, 40014, 40015, 40016, 40017, 40018, 40019]
 safe-outputs:

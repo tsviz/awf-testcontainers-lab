@@ -48,6 +48,10 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertEqual(agent["engine"], {"id": "copilot", "bare": True})
         self.assertEqual(agent["sandbox"]["agent"]["version"], "v0.29.25")
         self.assertEqual(
+            agent["sandbox"]["agent"]["checksums-sha256"],
+            "e8b5d99f400951a9e033b093481084d1492fbe53f2292f3c60618ed1fb492bfe",
+        )
+        self.assertEqual(
             agent["sandbox"]["agent"]["allow-host-ports"], [12375, *range(40000, 40020)]
         )
         self.assertLessEqual(agent["max-turns"], 20)
@@ -84,6 +88,16 @@ class AgentWorkflowTests(unittest.TestCase):
         for name, job in workflow["jobs"].items():
             with self.subTest(job=name):
                 self.assertNotIn("write", job.get("permissions", {}).values())
+        for job_name in ("agent", "detection"):
+            installer = next(
+                step["run"] for step in workflow["jobs"][job_name]["steps"]
+                if step["name"] == "Install AWF binary"
+            )
+            self.assertIn(
+                "v0.29.25 --checksums-sha256 "
+                "e8b5d99f400951a9e033b093481084d1492fbe53f2292f3c60618ed1fb492bfe",
+                installer,
+            )
         launch = next(
             step["run"] for step in agent["steps"]
             if "--env-all --exclude-env" in step.get("run", "")
