@@ -76,6 +76,8 @@ included. This is narrowly scoped synthetic legacy evidence, not a general
 secret scrubber or a replacement for complete native AWF session evidence.
 An early setup failure can produce only a manifest listing missing logs.
 
+**Live evidence validation passed:** [PostgreSQL run 49323490047](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49323490047), on commit `2f1108a9a0f564b20bbe60f4b72051db7da1518c`, completed on 2026-12-14 in 3 minutes 55 seconds. Both database cycles, SQL failure/recovery, HTTP/network/marker assertions, Ryuk cleanup, and guest shutdown passed. The downloaded [synthetic-evidence-postgres-1 artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49323490047/artifacts/16773983444) contained exactly the four documented files, with no missing logs and matching manifest identity. Allowed-registry tunnel and unlisted-registry policy-denial evidence survived collection. All eight retained URL occurrences lacked user information or unredacted query/fragment values; none contained query/fragment values, so transformation coverage remains the local redaction test's evidence. The artifact expires on 2026-12-21. GitHub emitted a non-fatal Node.js 20 deprecation warning for the pinned upload action.
+
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
 The repository also includes **16 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, and scenario-specific PostgreSQL evidence. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
@@ -111,7 +113,7 @@ The database uses only a synthetic password and plaintext PostgreSQL on the disp
 
 This establishes a working synthetic mechanism, not a complete customer solution:
 
-- The gh-aw/Copilot workflow now compiles, but its live edit-test-fix loop has not run. See the agent-loop experiment below.
+- The gh-aw/Copilot live edit-test-fix loop passed in [run 49320367805](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49320367805), including independent verification and guest cleanup. This covers the synthetic application only.
 - No real GitHub App credentials or credentialed package proxies were configured. Credential separation is not established by this run.
 - The HTTP and PostgreSQL workloads are synthetic. Kafka and customer integration suites remain untested.
 - Remote Docker bind mounts resolve on the guest daemon's filesystem, not the agent's filesystem. This scenario uses embedded migrations/fixtures; arbitrary customer fixture/source-file mounts still need design and validation.
@@ -119,7 +121,7 @@ This establishes a working synthetic mechanism, not a complete customer solution
 - Raw block-device inspection, cancellation cleanup, parallel workloads, port exhaustion, registry redirect variation, and repeated-run reliability remain unvalidated.
 - The legacy host-access mode, unauthenticated guest Docker API exposure, version differences, and network policy need engineering review before any production recommendation.
 
-The next validation gate is the real gh-aw/Copilot CLI feedback loop: the agent must receive an integration-test failure, edit the application or migration, and rerun successfully before opening a PR. The scripted SQL recovery above is not evidence that an agent can do this. That experiment also needs a separately reviewed authentication setup and the actual credential/package-proxy requirements.
+The sanitized baseline evidence artifact passed end-to-end validation in [run 49323490047](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49323490047). The next bounded infrastructure gates are cancellation cleanup and repeated-run reliability. Real credential/package-proxy requirements, customer suites, and production suitability require separate design and review. The workflows intentionally do not open PRs.
 
 ## Agent-loop experiment
 
@@ -128,7 +130,7 @@ Two new manual workflows separate infrastructure validation from actual AI execu
 | Workflow | Purpose | Current evidence |
 | --- | --- | --- |
 | [Agent-loop deterministic preflight](.github/workflows/agent-preflight.yml) | Real PostgreSQL failure, explicitly scripted application repair, unchanged-test verification, and a fresh AWF test | [Passed: 49304321796](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) |
-| [Copilot Testcontainers edit-test-fix](.github/workflows/copilot-agent-loop.md) | Copilot CLI itself observes the failure, edits only the application, and reruns the integration test | Compiled; live inference blocked until a Copilot credential is added |
+| [Copilot Testcontainers edit-test-fix](.github/workflows/copilot-agent-loop.md) | Copilot CLI itself observes the failure, edits only the application, and reruns the integration test | [Passed: 49320367805](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49320367805); app-only patch, 22 protected files intact, independent AWF rerun and cleanup passed |
 
 The application in [agent-loop/payload.go](agent-loop/payload.go) intentionally uppercases its input. The [integration test](agent-loop/payload_test.go) creates PostgreSQL through Testcontainers, uses the dynamically published port, creates a table, writes the application-produced payload, and reads it back. Its specification requires trimming whitespace **without changing case**. Connection/setup errors do not count as the expected negative control: the initial test must fail with the exact database-payload mismatch.
 
