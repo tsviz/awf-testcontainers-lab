@@ -1,0 +1,14 @@
+name: Validate patched agent dependencies
+
+on:
+  push:
+    branches:
+      - validation/agent-dependencies-20261214
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    uses: ./.github/workflows/agent-preflight.yml
