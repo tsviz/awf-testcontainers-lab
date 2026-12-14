@@ -222,7 +222,7 @@ class ExperimentValidationTests(unittest.TestCase):
                         self.assertIn("CONNECT quay.io:443 TCP_DENIED", text)
 
     def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra="", scenario="http",
-                       packages=None):
+                       packages=None, contract=False):
         with tempfile.TemporaryDirectory(
             prefix="awf-validation-", dir=os.environ["TMPDIR"]
         ) as directory:
@@ -242,7 +242,8 @@ class ExperimentValidationTests(unittest.TestCase):
             return subprocess.run(
                 [sys.executable, "-c", self.assertions],
                 env={**os.environ, "RUNNER_TEMP": directory, "GITHUB_RUN_ID": "12345",
-                     "SCENARIO": scenario, "PACKAGE_PROXIES": "true" if packages is not None else "false"},
+                     "SCENARIO": scenario, "PACKAGE_PROXIES": "true" if packages is not None else "false",
+                     "VERIFICATION_CONTRACT": "true" if contract else "false"},
                 capture_output=True,
                 text=True,
             )
@@ -305,6 +306,28 @@ class ExperimentValidationTests(unittest.TestCase):
         for line in packages.splitlines():
             self.assert_rejected(results=values, scenario="postgres", packages=line + "\n")
         self.assert_rejected(results=values, scenario="http", packages=packages)
+
+    def test_verification_contract_requires_every_phase(self):
+        contract_results = {
+            "contract_build_unit": "pass",
+            "contract_negative_control": "sqlstate-42703",
+            "contract_negative_cleanup": "removed",
+            "contract_verify": "pass",
+            "contract_positive_cleanup": "removed",
+        }
+        values = {**RESULTS, **POSTGRES_RESULTS, **contract_results,
+                  "package_go": "fresh-download-pass", "package_npm": "fresh-download-pass"}
+        packages = ("PACKAGE_FETCH /go/lab.invalid/private/message/@v/v1.0.0.zip\n"
+                    "PACKAGE_FETCH /npm/awf-private-message/-/awf-private-message-1.0.0.tgz\n")
+        outcome = self.run_assertions(results=values, scenario="postgres", packages=packages,
+                                      contract=True)
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        for key in contract_results:
+            missing = dict(values)
+            del missing[key]
+            self.assert_rejected(results=missing, scenario="postgres", packages=packages,
+                                 contract=True)
+        self.assert_rejected(results=values, scenario="postgres", contract=True)
 
     def test_postgres_requires_all_database_evidence(self):
         values = {**RESULTS, **POSTGRES_RESULTS}

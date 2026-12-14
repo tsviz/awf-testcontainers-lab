@@ -86,7 +86,7 @@ An early setup failure can produce only a manifest listing missing logs.
 
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **19 baseline regression tests plus two package-proxy tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, package evidence, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **20 baseline regression tests, two package-proxy tests, and a contract fault-injection test**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, package evidence, contract failure/recovery and cleanup, cancellation checkpoint/process cleanup, and bootstrap diagnostic status preservation. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
@@ -141,6 +141,37 @@ These checks do not establish credential confidentiality against arbitrary host
 inspection, supported rootless access, customer gotestkit compatibility, multi-service
 capacity, or the reader/detection/safe-output writer boundary. Those remain separate
 validation gates, along with an approved customer pilot and AWF owner review.
+
+## Representative verification contract
+
+Enable `verification_contract` together with `scenario=postgres` and
+`package_proxies=true` in the manual baseline workflow. Hosted validation is
+pending. This option uses no AI inference or customer credentials and does not
+change the existing Copilot workflow.
+
+The separate `agent-loop/contract` fixture exposes `agent-build`, `agent-test`,
+`agent-integration-test`, and `agent-verify` make targets. Build and unit targets
+do not start Docker. Integration tests require the `integration` build tag and
+start PostgreSQL dynamically in `TestMain`, use its mapped endpoint, apply
+migrations, insert a synthetic fixture, and terminate the container after tests.
+Unavailable Docker fails required integration rather than skipping it.
+
+After the uncached Go/npm proxy checks, the same AWF invocation builds and tests
+this fixture, deliberately omits a migration, and requires a failing integration
+test with SQLSTATE `42703`. Both successful `TestMain` teardown and an independent
+Docker API query showing no labeled containers are required. A fresh
+`agent-verify` then repeats build/unit/integration with the migration restored;
+its integration pass and independent cleanup checks are also mandatory. The
+original PostgreSQL/HTTP/network/marker/Ryuk checks still run afterward. Both
+contract transcripts appear in the retained `results.log`; the manifest records
+the selected contract option.
+
+The workflow copies this package into the baseline's generated module, using
+Testcontainers `v0.40.0` and pgx `v5.7.6`. Dependency modules are prepared on the
+runner; build and tests run inside AWF with module downloads disabled. This is
+not a complete customer dependency install, an implementation of Bread's private
+gotestkit or agent-doctor, a Bronze/Silver/Gold certification, or an autonomous
+repair. Customer wiring and the reader/detection/writer boundary remain untested.
 
 ## PostgreSQL scenario
 

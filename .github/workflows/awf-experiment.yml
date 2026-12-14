@@ -28,6 +28,10 @@ on:
         description: Fetch uncached synthetic Go/npm packages before PostgreSQL (postgres only)
         type: boolean
         default: false
+      verification_contract:
+        description: Run representative make/TestMain contract (requires postgres and package proxies)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +48,7 @@ jobs:
       AWF_VERSION: v0.29.25
       SCENARIO: ${{ inputs.scenario }}
       PACKAGE_PROXIES: ${{ inputs.package_proxies }}
+      VERIFICATION_CONTRACT: ${{ inputs.verification_contract }}
     steps:
       - name: Fetch lab harness at the dispatched commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -73,7 +78,11 @@ jobs:
             echo '::error::Package proxy mode requires scenario=postgres'
             exit 1
           fi
-          python3 -m unittest -v test_experiment test_package_proxies
+          if [[ "$VERIFICATION_CONTRACT" == true && "$PACKAGE_PROXIES" != true ]]; then
+            echo '::error::Verification contract requires package proxies and scenario=postgres'
+            exit 1
+          fi
+          python3 -m unittest -v test_experiment test_package_proxies test_agent_loop.ContractValidationTests
 
       - name: Build synthetic Testcontainers test
         working-directory: upstream/awf-probe
@@ -89,6 +98,10 @@ jobs:
           elif [[ "$SCENARIO" != http ]]; then
             echo "::error::Unknown scenario: $SCENARIO"
             exit 1
+          fi
+          if [[ "$VERIFICATION_CONTRACT" == true ]]; then
+            cp -R "$GITHUB_WORKSPACE/agent-loop/contract" .
+            go test -tags=integration -c -o /dev/null ./contract
           fi
           test -z "$(gofmt -l ./*.go)"
           CGO_ENABLED=0 go test -c -o probe.test
@@ -137,6 +150,7 @@ jobs:
           set -euo pipefail
           host_ports="12375,$(seq -s, 40000 40019)"
           cp "$GITHUB_WORKSPACE/awf-agent-checks.sh" ./lab-checks.sh
+          cp "$GITHUB_WORKSPACE/scripts/verification-contract.sh" .
           mkdir -p "$RUNNER_TEMP/awf-experiment/proxy"
           if [[ "$PACKAGE_PROXIES" == true ]]; then
             host_ports="3000,3001,$host_ports"
@@ -160,6 +174,9 @@ jobs:
             --env ROUTE=vm-daemon-behind-awf \
             --env SCENARIO="$SCENARIO" \
             --env PACKAGE_PROXIES="$PACKAGE_PROXIES" \
+            --env VERIFICATION_CONTRACT="$VERIFICATION_CONTRACT" \
+            --env GOPATH="$(go env GOPATH)" \
+            --env GOCACHE="$(go env GOCACHE)" \
             --env ALPINE=route-alpine:3.22 \
             --env CHILD_PROXY=http://10.0.2.100:3128 \
             --env AGENT_PROXY=http://172.30.0.10:3128 \
@@ -200,6 +217,18 @@ jobs:
               if results.get(key) != value:
                   raise SystemExit(f"{key}: expected {value!r}, got {results.get(key)!r}")
           scenario = os.environ["SCENARIO"]
+          if os.environ.get("VERIFICATION_CONTRACT") == "true":
+              if os.environ.get("PACKAGE_PROXIES") != "true":
+                  raise SystemExit("Verification contract requires package proxies")
+              for key, value in {
+                  "contract_build_unit": "pass",
+                  "contract_negative_control": "sqlstate-42703",
+                  "contract_negative_cleanup": "removed",
+                  "contract_verify": "pass",
+                  "contract_positive_cleanup": "removed",
+              }.items():
+                  if results.get(key) != value:
+                      raise SystemExit(f"Missing contract evidence: {key}")
           if os.environ.get("PACKAGE_PROXIES") == "true":
               if scenario != "postgres":
                   raise SystemExit("Package proxy mode requires PostgreSQL")
@@ -343,6 +372,7 @@ jobs:
               "commit": os.environ["GITHUB_SHA"],
               "scenario": os.environ["SCENARIO"],
               "package_proxies": os.environ.get("PACKAGE_PROXIES") == "true",
+              "verification_contract": os.environ.get("VERIFICATION_CONTRACT") == "true",
               "awf_version": os.environ["AWF_VERSION"],
               "collected": collected,
               "missing": missing,

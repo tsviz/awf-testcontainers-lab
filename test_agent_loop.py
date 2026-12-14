@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,56 @@ def yaml_document(path, frontmatter=False):
         input=source, text=True, capture_output=True, check=True,
     )
     return json.loads(parsed.stdout)
+
+
+class ContractValidationTests(unittest.TestCase):
+    def run_contract(self, *, build_exit=0, negative_exit=1, positive_exit=0,
+                     negative_log="CONTRACT_EXPECTED_SQLSTATE_42703\nCONTRACT_TEARDOWN_PASS\n",
+                     positive_log="CONTRACT_INTEGRATION_PASS\nCONTRACT_TEARDOWN_PASS\n",
+                     docker_exit=0, leaks=""):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "bin"
+            tools.mkdir()
+            make = tools / "make"
+            make.write_text(
+                "#!/usr/bin/env bash\n"
+                f'if [[ "$*" == *agent-build* ]]; then exit {build_exit}; fi\n'
+                'if [[ "${CONTRACT_PLANT_FAILURE:-0}" == 1 ]]; then\n'
+                f"  printf '%s' {shlex.quote(negative_log)}\n  exit {negative_exit}\nfi\n"
+                f"printf '%s' {shlex.quote(positive_log)}\nexit {positive_exit}\n"
+            )
+            docker = tools / "docker"
+            docker.write_text(
+                f"#!/usr/bin/env bash\nprintf '%s' {shlex.quote(leaks)}\nexit {docker_exit}\n"
+            )
+            make.chmod(0o755)
+            docker.chmod(0o755)
+            return subprocess.run(
+                ["bash", str(ROOT / "scripts/verification-contract.sh")], cwd=root,
+                env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
+                text=True, capture_output=True, timeout=15,
+            )
+
+    def test_exact_failure_recovery_and_both_teardowns_are_required(self):
+        result = self.run_contract()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for marker in ("contract_build_unit=pass", "contract_negative_control=sqlstate-42703",
+                       "contract_negative_cleanup=removed", "contract_verify=pass",
+                       "contract_positive_cleanup=removed"):
+            self.assertIn("RESULT " + marker, result.stdout)
+        for failure in (
+            {"build_exit": 1}, {"negative_exit": 0}, {"positive_exit": 1},
+            {"negative_log": "CONTRACT_INFRASTRUCTURE_FAILED\nCONTRACT_TEARDOWN_PASS\n"},
+            {"negative_log": "CONTRACT_EXPECTED_SQLSTATE_42703\n"},
+            {"negative_log": "CONTRACT_EXPECTED_SQLSTATE_42703\nCONTRACT_TEARDOWN_PASS\nCONTRACT_INTEGRATION_PASS\n"},
+            {"positive_log": "CONTRACT_TEARDOWN_PASS\n"},
+            {"positive_log": "CONTRACT_INTEGRATION_PASS\n"},
+            {"docker_exit": 1}, {"leaks": "leftover-container\n"},
+        ):
+            with self.subTest(failure=failure):
+                outcome = self.run_contract(**failure)
+                self.assertNotEqual(outcome.returncode, 0, outcome.stdout)
 
 
 class AgentWorkflowTests(unittest.TestCase):
