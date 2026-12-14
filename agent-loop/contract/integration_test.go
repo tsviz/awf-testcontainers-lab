@@ -27,6 +27,25 @@ func TestMain(tests *testing.M) {
 func runIntegration(tests *testing.M) (exitCode int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
+	var containers []testcontainers.Container
+	defer func() {
+		if len(containers) == 0 {
+			return
+		}
+		removed := true
+		for index := len(containers) - 1; index >= 0; index-- {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			if err := containers[index].Terminate(cleanupCtx); err != nil {
+				fmt.Fprintln(os.Stderr, "CONTRACT_TEARDOWN_FAILED:", err)
+				exitCode = 1
+				removed = false
+			}
+			cleanupCancel()
+		}
+		if removed {
+			fmt.Println("CONTRACT_TEARDOWN_PASS")
+		}
+	}()
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:  "route-postgres:16-alpine",
@@ -41,16 +60,7 @@ func runIntegration(tests *testing.M) (exitCode int) {
 		Started: true,
 	})
 	if container != nil {
-		defer func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cleanupCancel()
-			if err := container.Terminate(cleanupCtx); err != nil {
-				fmt.Fprintln(os.Stderr, "CONTRACT_TEARDOWN_FAILED:", err)
-				exitCode = 1
-			} else {
-				fmt.Println("CONTRACT_TEARDOWN_PASS")
-			}
-		}()
+		containers = append(containers, container)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "CONTRACT_INFRASTRUCTURE_FAILED:", err)
@@ -71,6 +81,16 @@ func runIntegration(tests *testing.M) (exitCode int) {
 		Host: net.JoinHostPort(host, port.Port()), Path: "/lab", RawQuery: "sslmode=disable",
 	}
 	databaseURL = endpoint.String()
+	if os.Getenv("KAFKA_SERVICE") == "true" {
+		broker, err := startKafka(ctx)
+		if broker != nil {
+			containers = append(containers, broker)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "CONTRACT_KAFKA_INFRASTRUCTURE_FAILED:", err)
+			return 1
+		}
+	}
 	fmt.Println("CONTRACT_TESTMAIN_READY", endpoint.Host)
 	return tests.Run()
 }

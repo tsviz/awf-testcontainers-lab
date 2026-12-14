@@ -6,10 +6,13 @@ export GOFLAGS=-mod=readonly
 
 require_teardown() {
   grep -Fxq CONTRACT_TEARDOWN_PASS "$1"
+  if [[ "${KAFKA_SERVICE:-false}" == true ]]; then
+    grep -Fxq CONTRACT_KAFKA_ROUNDTRIP_PASS "$1"
+  fi
   local remaining
   remaining="$(docker ps -aq --filter label=awf.contract=true)"
   if [[ -n "$remaining" ]]; then
-    echo '::error::Contract PostgreSQL containers remain after TestMain teardown'
+    echo '::error::Contract service containers remain after TestMain teardown'
     return 1
   fi
 }
@@ -41,3 +44,6 @@ grep -Fxq CONTRACT_INTEGRATION_PASS contract-after.log
 require_teardown contract-after.log
 printf 'RESULT contract_verify=pass\n'
 printf 'RESULT contract_positive_cleanup=removed\n'
+if [[ "${KAFKA_SERVICE:-false}" == true ]]; then
+  printf 'RESULT contract_kafka=roundtrip-pass\n'
+fi

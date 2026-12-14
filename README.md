@@ -191,6 +191,30 @@ not a complete customer dependency install, an implementation of Bread's private
 gotestkit or agent-doctor, a Bronze/Silver/Gold certification, or an autonomous
 repair. Customer wiring and the reader/detection/writer boundary remain untested.
 
+## PostgreSQL and Kafka gate
+
+Hosted validation is pending. Enable `kafka_service=true` in addition to
+`scenario=postgres`, `package_proxies=true`, and `verification_contract=true`.
+The contract starts PostgreSQL and a single Confluent Kafka broker together in
+`TestMain`. It checks that Kafka metadata advertises the reachable mapped
+endpoint, produces and consumes a real message, and stores and reads that
+message through PostgreSQL. Both contract runs must pass this round trip,
+including the run with the independently planted PostgreSQL migration failure.
+Teardown and the independent labeled-container query cover both services.
+
+The Linux/amd64 Confluent `confluent-local:7.8.0` fixture is preloaded by digest
+`sha256:0c9f56f0667d4d8a9623eba04b731f8d79675dbda9b6bf40086557ae2487306e`.
+Listener wiring uses Testcontainers' Kafka module `v0.40.0`, not a custom broker
+bootstrap implementation. The client is `segmentio/kafka-go v0.4.49`. The local
+agent module uses Kafka module `v0.45.0` to match its existing Testcontainers
+version; the hosted baseline compiles the fixture against `v0.40.0`.
+
+The VM remains 2 CPUs and 3072 MiB RAM; Kafka uses a 256 MiB JVM heap. This tests
+one small KRaft broker, plaintext synthetic messages, and a single partition,
+not customer throughput, multi-broker routing, schema registry, TLS/SASL, other
+service families, or production capacity. No additional host ports, external
+domains, or credentials are allowed by this option.
+
 ## PostgreSQL scenario
 
 **Live validation passed:** [run 49297092721](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49297092721). The `postgres` option keeps the HTTP baseline and all network/marker assertions and additionally runs a Go integration test against two independently created PostgreSQL containers.

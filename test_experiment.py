@@ -223,7 +223,7 @@ class ExperimentValidationTests(unittest.TestCase):
                         self.assertIn("CONNECT quay.io:443 TCP_DENIED", text)
 
     def run_assertions(self, results=None, serial=SERIAL, proxy=PROXY, extra="", scenario="http",
-                       packages=None, contract=False):
+                       packages=None, contract=False, kafka=False):
         with tempfile.TemporaryDirectory(
             prefix="awf-validation-", dir=os.environ["TMPDIR"]
         ) as directory:
@@ -244,7 +244,8 @@ class ExperimentValidationTests(unittest.TestCase):
                 [sys.executable, "-c", self.assertions],
                 env={**os.environ, "RUNNER_TEMP": directory, "GITHUB_RUN_ID": "12345",
                      "SCENARIO": scenario, "PACKAGE_PROXIES": "true" if packages is not None else "false",
-                     "VERIFICATION_CONTRACT": "true" if contract else "false"},
+                     "VERIFICATION_CONTRACT": "true" if contract else "false",
+                     "KAFKA_SERVICE": "true" if kafka else "false"},
                 capture_output=True,
                 text=True,
             )
@@ -329,6 +330,14 @@ class ExperimentValidationTests(unittest.TestCase):
             self.assert_rejected(results=missing, scenario="postgres", packages=packages,
                                  contract=True)
         self.assert_rejected(results=values, scenario="postgres", contract=True)
+        self.assert_rejected(results=values, scenario="postgres", packages=packages,
+                     contract=True, kafka=True)
+        kafka_values = {**values, "contract_kafka": "roundtrip-pass"}
+        outcome = self.run_assertions(results=kafka_values, scenario="postgres", packages=packages,
+                          contract=True, kafka=True)
+        self.assertEqual(outcome.returncode, 0, outcome.stderr)
+        self.assert_rejected(results=kafka_values, scenario="postgres", packages=packages,
+                     kafka=True)
 
     def test_postgres_requires_all_database_evidence(self):
         values = {**RESULTS, **POSTGRES_RESULTS}

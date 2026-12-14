@@ -32,6 +32,10 @@ on:
         description: Run representative make/TestMain contract (requires postgres and package proxies)
         type: boolean
         default: false
+      kafka_service:
+        description: Add a live Confluent Kafka broker to the verification contract
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,6 +53,7 @@ jobs:
       SCENARIO: ${{ inputs.scenario }}
       PACKAGE_PROXIES: ${{ inputs.package_proxies }}
       VERIFICATION_CONTRACT: ${{ inputs.verification_contract }}
+      KAFKA_SERVICE: ${{ inputs.kafka_service }}
       GOPATH: ${{ github.workspace }}/.agent-go
       GOMODCACHE: ${{ github.workspace }}/.agent-go/pkg/mod
       GOCACHE: ${{ github.workspace }}/.agent-go-build
@@ -86,6 +91,10 @@ jobs:
             exit 1
           fi
           python3 -m unittest -v test_experiment test_package_proxies test_agent_loop.ContractValidationTests
+          if [[ "$KAFKA_SERVICE" == true && "$VERIFICATION_CONTRACT" != true ]]; then
+            echo '::error::Kafka requires the verification contract'
+            exit 1
+          fi
 
       - name: Build synthetic Testcontainers test
         working-directory: upstream/awf-probe
@@ -104,6 +113,7 @@ jobs:
           fi
           if [[ "$VERIFICATION_CONTRACT" == true ]]; then
             cp -R "$GITHUB_WORKSPACE/agent-loop/contract" .
+            go get github.com/testcontainers/testcontainers-go/modules/kafka@v0.40.0 github.com/segmentio/kafka-go@v0.4.49
             go test -tags=integration -c -o /dev/null ./contract
           fi
           test -z "$(gofmt -l ./*.go)"
@@ -178,6 +188,7 @@ jobs:
             --env SCENARIO="$SCENARIO" \
             --env PACKAGE_PROXIES="$PACKAGE_PROXIES" \
             --env VERIFICATION_CONTRACT="$VERIFICATION_CONTRACT" \
+            --env KAFKA_SERVICE="$KAFKA_SERVICE" \
             --env GOPATH="$(go env GOPATH)" \
             --env GOMODCACHE="$(go env GOMODCACHE)" \
             --env GOCACHE="$(go env GOCACHE)" \
@@ -221,6 +232,11 @@ jobs:
               if results.get(key) != value:
                   raise SystemExit(f"{key}: expected {value!r}, got {results.get(key)!r}")
           scenario = os.environ["SCENARIO"]
+          if os.environ.get("KAFKA_SERVICE") == "true":
+              if os.environ.get("VERIFICATION_CONTRACT") != "true":
+                  raise SystemExit("Kafka requires the verification contract")
+              if results.get("contract_kafka") != "roundtrip-pass":
+                  raise SystemExit("Missing Kafka/database round-trip evidence")
           if os.environ.get("VERIFICATION_CONTRACT") == "true":
               if os.environ.get("PACKAGE_PROXIES") != "true":
                   raise SystemExit("Verification contract requires package proxies")
@@ -377,6 +393,7 @@ jobs:
               "scenario": os.environ["SCENARIO"],
               "package_proxies": os.environ.get("PACKAGE_PROXIES") == "true",
               "verification_contract": os.environ.get("VERIFICATION_CONTRACT") == "true",
+              "kafka_service": os.environ.get("KAFKA_SERVICE") == "true",
               "awf_version": os.environ["AWF_VERSION"],
               "collected": collected,
               "missing": missing,

@@ -39,7 +39,7 @@ class ContractValidationTests(unittest.TestCase):
     def run_contract(self, *, build_exit=0, negative_exit=1, positive_exit=0,
                      negative_log="CONTRACT_EXPECTED_SQLSTATE_42703\nCONTRACT_TEARDOWN_PASS\n",
                      positive_log="CONTRACT_INTEGRATION_PASS\nCONTRACT_TEARDOWN_PASS\n",
-                     docker_exit=0, leaks=""):
+                     docker_exit=0, leaks="", kafka=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tools = root / "bin"
@@ -60,9 +60,22 @@ class ContractValidationTests(unittest.TestCase):
             docker.chmod(0o755)
             return subprocess.run(
                 ["bash", str(ROOT / "scripts/verification-contract.sh")], cwd=root,
-                env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
+                 env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                     "KAFKA_SERVICE": "true" if kafka else "false"},
                 text=True, capture_output=True, timeout=15,
             )
+
+    def test_kafka_requires_roundtrip_in_both_runs(self):
+        negative = "CONTRACT_EXPECTED_SQLSTATE_42703\nCONTRACT_TEARDOWN_PASS\n"
+        positive = "CONTRACT_INTEGRATION_PASS\nCONTRACT_TEARDOWN_PASS\n"
+        marker = "CONTRACT_KAFKA_ROUNDTRIP_PASS\n"
+        outcome = self.run_contract(kafka=True, negative_log=negative + marker,
+                                    positive_log=positive + marker)
+        self.assertEqual(outcome.returncode, 0, outcome.stdout + outcome.stderr)
+        self.assertIn("RESULT contract_kafka=roundtrip-pass", outcome.stdout)
+        for before, after in ((negative, positive + marker), (negative + marker, positive)):
+            self.assertNotEqual(self.run_contract(kafka=True, negative_log=before,
+                                                  positive_log=after).returncode, 0)
 
     def test_exact_failure_recovery_and_both_teardowns_are_required(self):
         result = self.run_contract()

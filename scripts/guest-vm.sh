@@ -44,6 +44,12 @@ HASHES
       echo "::error::Unknown scenario: $SCENARIO"
       exit 1
     fi
+    if [[ "${KAFKA_SERVICE:-false}" == true ]]; then
+      kafka=docker.io/confluentinc/confluent-local@sha256:0c9f56f0667d4d8a9623eba04b731f8d79675dbda9b6bf40086557ae2487306e
+      docker pull -q "$kafka"
+      docker tag "$kafka" confluentinc/confluent-local:7.8.0
+      images+=(confluentinc/confluent-local:7.8.0)
+    fi
     docker save "${images[@]}" > seed/images.tar
     cp "$GITHUB_WORKSPACE/upstream/awf-probe/guest-user-data.yaml" seed/user-data
     ruby -rpsych - seed/user-data <<'RUBY'
