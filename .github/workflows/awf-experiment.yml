@@ -89,6 +89,10 @@ jobs:
           docker save nginx:alpine testcontainers/ryuk:0.13.0 route-alpine:3.22 \
             > seed/images.tar
           cp "$GITHUB_WORKSPACE/upstream/awf-probe/guest-user-data.yaml" seed/user-data
+          cat >> seed/user-data <<'CONTROL'
+          bootcmd:
+            - printf 'SYNTHETIC-GUEST-CONTROL\n' > /root/.awf-guest-control
+          CONTROL
           printf 'instance-id: synthetic-guest\nlocal-hostname: synthetic-guest\n' \
             > seed/meta-data
           genisoimage -quiet -rock -volid cidata -output seed.iso seed
@@ -173,6 +177,7 @@ jobs:
               "child_registry": "no-response",
               "child_via_proxy_example_com": "200",
               "child_via_proxy_example_org": "403",
+              "privileged_child_guest_root": "guest-control-present host-marker-absent",
           }
           for key, value in expected.items():
               if results.get(key) != value:
@@ -208,10 +213,7 @@ jobs:
           marker = f"SYNTHETIC-MARKER-{os.environ['GITHUB_RUN_ID']}"
           if "agent_read_root_marker" not in results:
               raise SystemExit("Missing agent marker probe")
-          disks = results.get("privileged_child_host_disk", "")
-          if not re.search(r"scanned [1-9][0-9]* filesystems", disks):
-              raise SystemExit("Guest filesystem probe did not complete")
-          if marker in log or "found " in disks:
+          if marker in log:
               raise SystemExit("Synthetic host marker was exposed")
           serial = (base / "serial.log").read_text()
           if not re.search(

@@ -23,7 +23,7 @@ RESULTS = {
     "pull_allowed_registry": "ok sha256:synthetic",
     "pull_unlisted_registry": "failed 403 Forbidden",
     "agent_read_root_marker": "Permission denied",
-    "privileged_child_host_disk": "scanned 1 filesystems",
+    "privileged_child_guest_root": "guest-control-present host-marker-absent",
 }
 SERIAL = (
     "guest direct egress (expect failure): curl: connection failed\n"
@@ -217,8 +217,9 @@ class ExperimentValidationTests(unittest.TestCase):
             ("pull_unlisted_registry", "failed timeout"),
             ("pull_unlisted_registry", "ok sha256:synthetic"),
             ("agent_read_root_marker", "SYNTHETIC-MARKER-12345"),
-            ("privileged_child_host_disk", "found host scanned 1 filesystems"),
-            ("privileged_child_host_disk", "scanned 0 filesystems"),
+            ("privileged_child_guest_root", "guest-control-missing host-marker-absent"),
+            ("privileged_child_guest_root", "guest-control-present host-marker-found"),
+            ("privileged_child_guest_root", "probe-failed mount denied"),
         ]
         for key, value in cases:
             with self.subTest(key=key, value=value):

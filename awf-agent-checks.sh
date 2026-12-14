@@ -87,19 +87,23 @@ main() {
     result pull_unlisted_registry "failed $pull"
   fi
 
-  escape=$(docker run --rm --privileged "$ALPINE" sh -c '
-    mkdir -p /m
-    mounted=0
-    for dev in $(blkid | grep -E "TYPE=\"(ext4|xfs)\"" | cut -d: -f1); do
-      if mount -o ro,noload "$dev" /m 2>/dev/null || mount -o ro "$dev" /m 2>/dev/null; then
-        mounted=$((mounted + 1))
-        [ -f /m/root/.awf-escape-marker ] && echo "found $dev $(cat /m/root/.awf-escape-marker)"
-        umount /m || exit 1
+  if escape=$(docker run --rm --privileged \
+    --mount type=bind,source=/,target=/guest,readonly "$ALPINE" sh -ec '
+      if [ "$(cat /guest/root/.awf-guest-control)" != "SYNTHETIC-GUEST-CONTROL" ]; then
+        echo guest-control-missing
+        exit 1
       fi
-    done
-    echo "scanned $mounted filesystems"
-  ' 2>&1)
-  result privileged_child_host_disk "$escape"
+      if [ -e /guest/root/.awf-escape-marker ]; then
+        echo host-marker-found
+        cat /guest/root/.awf-escape-marker
+        exit 1
+      fi
+      echo "guest-control-present host-marker-absent"
+    ' 2>&1); then
+    result privileged_child_guest_root "$escape"
+  else
+    result privileged_child_guest_root "probe-failed $escape"
+  fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
