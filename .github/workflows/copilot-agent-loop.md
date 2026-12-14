@@ -48,6 +48,7 @@ features:
   gh-aw-detection: false
 env:
   SCENARIO: postgres
+  GUEST_PROFILE: agent
   GOPATH: ${{ github.workspace }}/.agent-go
   GOCACHE: ${{ github.workspace }}/.agent-go-build
 pre-steps:
@@ -72,7 +73,7 @@ pre-agent-steps:
   - name: Install Go
     uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
     with:
-      go-version: '1.25.x'
+      go-version: '1.27.5'
       cache: false
   - name: Validate fixtures and populate offline Go dependencies
     shell: bash

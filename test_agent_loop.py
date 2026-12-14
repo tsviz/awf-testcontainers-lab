@@ -24,20 +24,27 @@ def yaml_document(path, frontmatter=False):
 
 
 class AgentWorkflowTests(unittest.TestCase):
-    def test_manual_bounded_read_only_workflows(self):
+    def test_bounded_read_only_workflows(self):
         workflows = [
             yaml_document(ROOT / ".github/workflows/agent-preflight.yml"),
             yaml_document(ROOT / ".github/workflows/copilot-agent-loop.md", True),
         ]
-        for workflow in workflows:
+        for index, workflow in enumerate(workflows):
             events = workflow.get("on", workflow.get("true"))
-            self.assertEqual(set(events), {"workflow_dispatch"})
+            expected = {"workflow_dispatch", "workflow_call"} if index == 0 else {"workflow_dispatch"}
+            self.assertEqual(set(events), expected)
             self.assertEqual(workflow["permissions"], {"contents": "read"})
             self.assertEqual(workflow["concurrency"]["group"], "synthetic-awf-guest-docker")
             self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
             self.assertNotIn("DOCKER_HOST", workflow.get("env", {}))
             self.assertNotIn("secrets.", json.dumps(workflow.get("env", {})))
         agent = workflows[1]
+        self.assertEqual(agent["env"]["GUEST_PROFILE"], "agent")
+        preflight = workflows[0]["jobs"]["preflight"]
+        self.assertEqual(preflight["env"]["GUEST_PROFILE"], "agent")
+        for steps in (agent["pre-agent-steps"], preflight["steps"]):
+            setup = next(step for step in steps if step.get("uses", "").startswith("actions/setup-go@"))
+            self.assertEqual(setup["with"]["go-version"], "1.27.5")
         self.assertEqual(agent["engine"], {"id": "copilot", "bare": True})
         self.assertEqual(agent["sandbox"]["agent"]["version"], "v0.29.25")
         self.assertEqual(

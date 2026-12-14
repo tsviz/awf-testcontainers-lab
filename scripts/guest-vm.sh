@@ -21,13 +21,21 @@ case "${1:?Expected prepare, start, or stop}" in
 HASHES
     nginx=docker.io/library/nginx@sha256:fce2b71d84902b403d4049ba71a7d04131a6f22e9d3229bca6bbd9e9bb367b3e
     ryuk=docker.io/testcontainers/ryuk@sha256:9f74979cb9d95b5dd3f695e567cd5cd1806a006895d80fa9002a9e68f607f495
+    ryuk_tag=testcontainers/ryuk:0.13.0
+    if [[ "${GUEST_PROFILE:-baseline}" == agent ]]; then
+      ryuk=docker.io/testcontainers/ryuk@sha256:f0456560ea5b4acdbed0da0efc33b5f9dd6bc1e59f2337106826dcb5b0b0e981
+      ryuk_tag=testcontainers/ryuk:0.14.0
+    elif [[ "${GUEST_PROFILE:-baseline}" != baseline ]]; then
+      echo "::error::Unknown guest profile: $GUEST_PROFILE"
+      exit 1
+    fi
     alpine=docker.io/library/alpine@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
     postgres=docker.io/library/postgres@sha256:5d522d0586817f1c679d9ae2c1952fc2989fefe65d48738982b48501c558f6ee
     for image in "$nginx" "$ryuk" "$alpine"; do docker pull -q "$image"; done
     docker tag "$nginx" nginx:alpine
-    docker tag "$ryuk" testcontainers/ryuk:0.13.0
+    docker tag "$ryuk" "$ryuk_tag"
     docker tag "$alpine" route-alpine:3.22
-    images=(nginx:alpine testcontainers/ryuk:0.13.0 route-alpine:3.22)
+    images=(nginx:alpine "$ryuk_tag" route-alpine:3.22)
     if [[ "${SCENARIO:?}" == postgres ]]; then
       docker pull -q "$postgres"
       docker tag "$postgres" route-postgres:16-alpine

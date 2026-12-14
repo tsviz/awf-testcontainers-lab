@@ -35,7 +35,7 @@ The agent-side synthetic commands run inside AWF. Docker and the test containers
 - AWF: `v0.29.25`, using the legacy host-access path for this experiment.
 - Guest: Ubuntu Noble, 2 vCPUs, 3072 MiB RAM, 12 GiB virtual disk.
 - Guest Docker: `29.10.2`.
-- Go: `1.25.x`; Testcontainers Go: `v0.40.0`.
+- Original baseline: Go `1.25.x`; Testcontainers Go `v0.40.0`. The credential-gated agent fixture now uses the separately pinned, updated dependency set below.
 - Upstream synthetic Go/cloud-init sources: `austenstone/actions-playground` at `36d8ac4b079b881c2e074428a3a88e85dda7f505`.
 - Actions are pinned by commit; guest image and Docker archive are checksum-verified; initial container fixtures are pinned by digest.
 
@@ -122,7 +122,7 @@ Two new manual workflows separate infrastructure validation from actual AI execu
 
 The application in [agent-loop/payload.go](agent-loop/payload.go) intentionally uppercases its input. The [integration test](agent-loop/payload_test.go) creates PostgreSQL through Testcontainers, uses the dynamically published port, creates a table, writes the application-produced payload, and reads it back. Its specification requires trimming whitespace **without changing case**. Connection/setup errors do not count as the expected negative control: the initial test must fail with the exact database-payload mismatch.
 
-### Observed deterministic result
+### Observed deterministic result (original dependency set)
 
 [Run 49304321796](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796) passed on **2026-12-14 UTC**, at commit `664b8de6f20f6c74dcf81dda2db4fb71b32f2ba5`. The job ran from 14:04:34 to 14:08:38 UTC, approximately 4 minutes 4 seconds.
 
@@ -139,7 +139,7 @@ The application in [agent-loop/payload.go](agent-loop/payload.go) intentionally 
 
 The [control evidence artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304321796/artifacts/16762010399) contains initial/final logs, patch, and file-integrity metadata. Artifacts expire after seven days; the measured outcomes above remain in this README and the workflow run. Compilation, network policy, and VM startup time are not included in the individual database-test timings.
 
-The prompt requires the agent to execute `bash scripts/agent-test.sh` before and after editing. Only that child command exports the guest `DOCKER_HOST`; it must not be a job environment variable because AWF's own infrastructure needs the host Docker daemon. Dependencies are downloaded before sandbox execution and tests use `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, and read-only module mode. The sum file and transitive OpenTelemetry pins keep the fixture compatible with Go 1.25 rather than silently upgrading toolchains.
+The prompt requires the agent to execute `bash scripts/agent-test.sh` before and after editing. Only that child command exports the guest `DOCKER_HOST`; it must not be a job environment variable because AWF's own infrastructure needs the host Docker daemon. Dependencies are downloaded before sandbox execution and tests use `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, and read-only module mode. The agent fixture uses Go **1.27.5**, Testcontainers **v0.45.0**, pgx **v5.13.0**, and digest-pinned Ryuk **0.14.0**, independently of the original baseline. The module requires at least Go 1.26; the workflow installs the exact patched SDK rather than allowing a toolchain download inside AWF.
 
 Before the agent starts, trusted host setup records all tracked-file hashes and copies the original Go module/tests plus the verifier into a root-only directory. Afterward, the protected verifier requires `payload.go` to be the only changed tracked file. It stages the original module/tests with the changed application, excluding extra source files. **The final compilation and test execute inside a fresh AWF invocation, not directly on the host.** This is a focused integrity control, not a general adversarial-agent certification.
 
@@ -151,9 +151,11 @@ Artifacts contain the application patch, integrity metadata, and final synthetic
 2. Require the exact initial payload mismatch, the explicitly scripted repair, the immutable-file gate, `AGENT_LOOP_DB_PASS` in the final AWF run, and guest shutdown.
 3. This validates the fixture and control path only. **It does not prove that Copilot performed an interactive repair.**
 
+The deterministic workflow also supports `workflow_call` without secrets, so a trusted validation workflow can reuse it without duplicating VM/test steps. The Copilot inference workflow remains manual-only. A dedicated `validation/agent-dependencies-20261214` branch is used for the dependency-refresh regression; its caller is not installed on `main` and never receives model credentials.
+
 ### Enable the actual Copilot run
 
-**Security hold:** the results-publication push reported **33 Dependabot alerts: 9 critical, 9 high, 12 moderate, and 3 low**. These are repository dependency alerts, not an exploitability assessment. Review the [current alerts](https://github.com/tsviz/awf-testcontainers-lab/security/dependabot) and resolve or explicitly assess the relevant exposure before enabling credentialed inference. Passing synthetic tests does not clear these alerts. Do not silently change the pinned baseline when evaluating dependency upgrades; rerun the affected controls.
+**Dependency remediation:** the original publication reported **33 Dependabot alerts: 9 critical, 9 high, 12 moderate, and 3 low**. The agent fixture was upgraded rather than dismissing those alerts: Testcontainers v0.45.0 replaces the deprecated `github.com/docker/docker` dependency with the maintained Moby client; pgx v5.13.0, compression v1.20.2, crypto v0.58.0, archive v0.3.3, user lookup v0.4.1, and OpenTelemetry v1.48.0 address the affected version ranges. GitHub's advisory check found no matches for the nine replacement package/version pairs checked. The updated Linux test binary and all 25 regression tests compile/pass locally. Updated live preflight and repository alert re-ingestion are still pending; credentialed inference remains on hold until those checks finish. The original, intentionally versioned no-credential baseline is unchanged and is not a security recommendation.
 
 This personal repository currently has no Copilot inference credential. Add **`COPILOT_GITHUB_TOKEN`** directly in **Settings > Secrets and variables > Actions**. Use a fine-grained PAT owned by a Copilot-licensed personal account, with **Account permissions > Copilot Requests > Read**, following the [pinned gh-aw authentication documentation](https://github.com/github/gh-aw/blob/v1.2.2/docs/src/content/docs/reference/auth.mdx). Do not paste credentials into chat or commit them. The organization-billed `copilot-requests: write` alternative is not assumed to work for this personal repo.
 
