@@ -58,6 +58,9 @@ bootstrap = config.fetch("write_files").find do |entry|
   entry.fetch("path") == "/usr/local/sbin/start-guest-docker"
 end
 content = bootstrap.fetch("content")
+serial_redirect = "exec > /dev/ttyS0 2>&1\n"
+abort "Unexpected guest serial redirection" unless content.scan(serial_redirect).length == 1
+content.sub!(serial_redirect, "")
 original = "set -euo pipefail\n"
 abort "Unexpected guest bootstrap header" unless content.scan(original).length == 1
 content.sub!(original, <<~'BASH')

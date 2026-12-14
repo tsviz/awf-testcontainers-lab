@@ -87,6 +87,7 @@ class ExperimentValidationTests(unittest.TestCase):
                 config_path = Path(directory) / "user-data"
                 bootstrap = (
                     "#!/usr/bin/env bash\nset -euo pipefail\n"
+                    "exec > /dev/ttyS0 2>&1\n"
                     "printf 'guest direct egress (expect failure): %s\\n' "
                     "\"$(printf '000'; exit 7)\"\n"
                     f"bash -c 'exit {exit_code}'\n"
@@ -103,6 +104,7 @@ class ExperimentValidationTests(unittest.TestCase):
                      "puts JSON.generate(Psych.load_file(ARGV[0]))", str(config_path)],
                     capture_output=True, text=True, check=True)
                 transformed = json.loads(parsed.stdout)
+                self.assertNotIn("/dev/ttyS0", transformed["write_files"][0]["content"])
                 self.assertEqual(transformed["runcmd"], config["runcmd"])
                 self.assertEqual(transformed["write_files"][0]["permissions"], "0755")
                 tools = Path(directory) / "bin"
