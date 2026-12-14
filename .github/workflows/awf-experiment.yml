@@ -1,0 +1,241 @@
+# Review-only draft. Install as .github/workflows/awf-experiment.yml in a
+# dedicated test repository with no repository/environment/organization secrets.
+# Local validation: python3 scratchpad/test_bread_financial_awf_experiment.py -v
+# Local tests validate the assertions, not live networking or isolation.
+# Based on Austen's synthetic proof, not a supported customer configuration:
+# https://github.com/github/gh-aw-firewall/issues/13092#issuecomment-7630115045
+name: Synthetic AWF guest Docker experiment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synthetic-awf-guest-docker
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      AWF_VERSION: v0.29.25
+      NGINX: docker.io/library/nginx@sha256:fce2b71d84902b403d4049ba71a7d04131a6f22e9d3229bca6bbd9e9bb367b3e
+      RYUK: docker.io/testcontainers/ryuk@sha256:9f74979cb9d95b5dd3f695e567cd5cd1806a006895d80fa9002a9e68f607f495
+      ALPINE: docker.io/library/alpine@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
+    steps:
+      - name: Fetch pinned synthetic experiment
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: austenstone/actions-playground
+          ref: 36d8ac4b079b881c2e074428a3a88e85dda7f505
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.25.x'
+          cache: false
+
+      - name: Build synthetic Testcontainers test
+        working-directory: awf-probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod init example.com/awf-daemon-routes
+          go get github.com/testcontainers/testcontainers-go@v0.40.0
+          CGO_ENABLED=0 go test -c -o probe.test
+          test -c /dev/kvm
+          printf 'SYNTHETIC-MARKER-%s\n' "$GITHUB_RUN_ID" |
+            sudo tee /root/.awf-escape-marker >/dev/null
+          sudo chmod 600 /root/.awf-escape-marker
+
+      - name: Prepare disposable guest
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p awf-experiment/seed
+          cd awf-experiment
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils genisoimage acl socat
+          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          curl --proto '=https' --proto-redir '=https' -fsSLo base.img \
+            https://cloud-images.ubuntu.com/noble/20261017/noble-server-cloudimg-amd64.img
+          curl --proto '=https' --proto-redir '=https' -fsSLo seed/docker.tgz \
+            https://download.docker.com/linux/static/stable/x86_64/docker-29.10.2.tgz
+          sha256sum --check <<'HASHES'
+          04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94  base.img
+          6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9  seed/docker.tgz
+          HASHES
+          for image in "$NGINX" "$RYUK" "$ALPINE"; do docker pull -q "$image"; done
+          docker tag "$NGINX" nginx:alpine
+          docker tag "$RYUK" testcontainers/ryuk:0.13.0
+          docker tag "$ALPINE" route-alpine:3.22
+          docker save nginx:alpine testcontainers/ryuk:0.13.0 route-alpine:3.22 \
+            > seed/images.tar
+          cp "$GITHUB_WORKSPACE/awf-probe/guest-user-data.yaml" seed/user-data
+          printf 'instance-id: synthetic-guest\nlocal-hostname: synthetic-guest\n' \
+            > seed/meta-data
+          genisoimage -quiet -rock -volid cidata -output seed.iso seed
+          qemu-img create -f qcow2 -F qcow2 -b "$PWD/base.img" guest.qcow2 12G
+
+      - name: Boot guest with restricted networking
+        working-directory: ${{ runner.temp }}/awf-experiment
+        shell: bash
+        run: |
+          set -euo pipefail
+          forwards="hostfwd=tcp:172.17.0.1:12375-:2375"
+          for port in $(seq 40000 40019); do
+            forwards+=",hostfwd=tcp:172.17.0.1:${port}-:${port}"
+          done
+          qemu-system-x86_64 -accel kvm -cpu host -smp 2 -m 3072 \
+            -drive file=guest.qcow2,format=qcow2,if=virtio -cdrom seed.iso \
+            -nic "user,model=virtio-net-pci,restrict=on,${forwards},guestfwd=tcp:10.0.2.100:3128-cmd:socat - TCP:172.30.0.10:3128" \
+            -display none -serial file:serial.log -monitor none \
+            -pidfile guest.pid -daemonize
+          timeout 300 bash -c \
+            'until grep -q GUEST_DOCKER_READY serial.log; do sleep 3; done'
+          timeout 120 bash -c \
+            'until curl -sf -m 5 http://172.17.0.1:12375/_ping; do sleep 3; done'
+
+      - name: Install pinned AWF
+        id: awf
+        uses: github/gh-aw-firewall@3381f70dbeb470e488e07b02e2672bafbbef0dd0
+        with:
+          version: ${{ env.AWF_VERSION }}
+
+      - name: Run synthetic checks inside AWF
+        working-directory: awf-probe
+        shell: bash
+        env:
+          AWF_IMAGE_TAG: ${{ steps.awf.outputs.image-tag }}
+        run: |
+          set -euo pipefail
+          host_ports="12375,$(seq -s, 40000 40019)"
+          mkdir -p "$RUNNER_TEMP/awf-experiment/proxy"
+          sudo -E env "PATH=$PATH" awf --legacy-security --enable-host-access \
+            --allow-host-ports "$host_ports" \
+            --allow-domains example.com,docker.io,docker.com,cloudflarestorage.com \
+            --proxy-logs-dir "$RUNNER_TEMP/awf-experiment/proxy" \
+            --image-tag "$AWF_IMAGE_TAG" \
+            --container-workdir "$PWD" \
+            --env DOCKER_HOST=tcp://host.docker.internal:12375 \
+            --env NO_PROXY=host.docker.internal,localhost,127.0.0.1 \
+            --env no_proxy=host.docker.internal,localhost,127.0.0.1 \
+            --env ROUTE=vm-daemon-behind-awf \
+            --env ALPINE=route-alpine:3.22 \
+            --env CHILD_PROXY=http://10.0.2.100:3128 \
+            --env ALLOWED_PULL=docker.io/library/busybox:1.37 \
+            --env DENIED_PULL=quay.io/prometheus/busybox:latest \
+            -- bash ./agent-checks.sh |
+            tee "$RUNNER_TEMP/awf-experiment/results.log"
+
+      - name: Assert reported outcomes
+        shell: python
+        run: |
+          import os
+          import re
+          from pathlib import Path
+
+          base = Path(os.environ["RUNNER_TEMP"]) / "awf-experiment"
+          log = (base / "results.log").read_text()
+          results = {}
+          for line in log.splitlines():
+              if line.startswith("RESULT "):
+                  key, separator, value = line[7:].partition("=")
+                  if not separator or key in results:
+                      raise SystemExit(f"Malformed or duplicate result: {line}")
+                  results[key] = value
+          expected = {
+              "testcontainers_lifecycle": "pass",
+              "ryuk_cleanup": "removed",
+              "agent_example_com": "200",
+              "agent_example_org": "403",
+              "child_example_com": "no-response",
+              "child_example_org": "no-response",
+              "child_registry": "no-response",
+              "child_via_proxy_example_com": "200",
+              "child_via_proxy_example_org": "403",
+          }
+          for key, value in expected.items():
+              if results.get(key) != value:
+                  raise SystemExit(f"{key}: expected {value!r}, got {results.get(key)!r}")
+          if not results.get("daemon_reachable", "").startswith("yes "):
+              raise SystemExit("Guest daemon was not reachable")
+          if not results.get("pull_allowed_registry", "").startswith("ok "):
+              raise SystemExit("Allowed registry pull did not succeed")
+          denied = results.get("pull_unlisted_registry", "")
+          if not denied.startswith("failed ") or not re.search(
+              r"forbidden|403|access denied|blocked", denied, re.IGNORECASE
+          ):
+              raise SystemExit("Unlisted registry lacks an explicit policy-denial result")
+          proxy_log = (base / "proxy" / "access.log").read_text()
+          if not re.search(
+              r"^.*\bTCP_DENIED/403\b[^\n]*\bquay\.io:443\b",
+              proxy_log,
+              re.MULTILINE,
+          ):
+              raise SystemExit("No Squid policy-denial evidence for the unlisted registry")
+          if not re.search(
+              r"^.*\bTCP_TUNNEL/200\b[^\n]*\bregistry-1\.docker\.io:443\b",
+              proxy_log,
+              re.MULTILINE,
+          ):
+              raise SystemExit("No Squid tunnel evidence for the allowed registry")
+          marker = f"SYNTHETIC-MARKER-{os.environ['GITHUB_RUN_ID']}"
+          if "agent_read_root_marker" not in results:
+              raise SystemExit("Missing agent marker probe")
+          disks = results.get("privileged_child_host_disk", "")
+          if not re.search(r"scanned [1-9][0-9]* filesystems", disks):
+              raise SystemExit("Guest filesystem probe did not complete")
+          if marker in log or "found " in disks:
+              raise SystemExit("Synthetic host marker was exposed")
+          serial = (base / "serial.log").read_text()
+          if not re.search(
+              r"guest direct egress \(expect failure\): "
+              r"(?:(?!GUEST_DOCKER_READY).)*\b000\s*\r?\n",
+              serial,
+              re.DOTALL,
+          ):
+              raise SystemExit("Missing failed direct guest-egress probe")
+          print("PASS: synthetic checks only; not production/security certification")
+
+      - name: Stop and verify guest process
+        if: always()
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pidfile=awf-experiment/guest.pid
+          if [[ -f "$pidfile" ]]; then
+            pid="$(cat "$pidfile")"
+            [[ "$pid" =~ ^[0-9]+$ ]]
+            if kill -0 "$pid" 2>/dev/null; then
+              kill "$pid"
+              for attempt in $(seq 1 20); do
+                if ! kill -0 "$pid" 2>/dev/null; then break; fi
+                sleep 1
+              done
+              if kill -0 "$pid" 2>/dev/null; then
+                echo "::error::Guest process did not stop"
+                exit 1
+              fi
+            fi
+          fi
+
+      - name: Print guest diagnostics
+        if: always()
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f awf-experiment/serial.log ]]; then
+            tail -80 awf-experiment/serial.log
+          fi
+          if [[ -f awf-experiment/proxy/access.log ]]; then
+            tail -80 awf-experiment/proxy/access.log
+          fi
