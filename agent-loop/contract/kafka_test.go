@@ -63,6 +63,11 @@ func TestKafkaDatabaseRoundTrip(t *testing.T) {
 	fmt.Println("CONTRACT_KAFKA_ADVERTISED", kafkaBrokers[0])
 	const topic = "contract-messages"
 	const payload = "Mixed Case"
+	leader, err := kafka.DialLeader(ctx, "tcp", kafkaBrokers[0], topic, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader.Close()
 	writer := &kafka.Writer{
 		Addr: kafka.TCP(kafkaBrokers...), Topic: topic,
 		AllowAutoTopicCreation: true,
