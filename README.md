@@ -193,7 +193,9 @@ repair. Customer wiring and the reader/detection/writer boundary remain untested
 
 ## PostgreSQL and Kafka gate
 
-Hosted validation is pending. Enable `kafka_service=true` in addition to
+**Hosted validation passed:** [run 49386200976](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49386200976)
+at commit `e59baed2d73796c0312dfec10cf194d76bf2b60f` on 2026-12-14 (5m 50s).
+Enable `kafka_service=true` in addition to
 `scenario=postgres`, `package_proxies=true`, and `verification_contract=true`.
 The contract starts PostgreSQL and a single Confluent Kafka broker together in
 `TestMain`. It checks that Kafka metadata advertises the reachable mapped
@@ -201,6 +203,30 @@ endpoint, produces and consumes a real message, and stores and reads that
 message through PostgreSQL. Both contract runs must pass this round trip,
 including the run with the independently planted PostgreSQL migration failure.
 Teardown and the independent labeled-container query cover both services.
+
+The passing run advertised Kafka at `host.docker.internal:40002` during the
+required SQLSTATE `42703` failure and at `host.docker.internal:40005` during
+the fresh successful verification. PostgreSQL used ports 40001 and 40004.
+Both Kafka-to-PostgreSQL round trips, both teardown checks, the uncached Go/npm
+clients, and every original PostgreSQL/HTTP/network/marker/Ryuk assertion passed.
+Guest shutdown was verified with PID 10109. The downloaded
+[five-file artifact](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49386200976/artifacts/16805698507)
+matched the run and commit, recorded all three optional flags as enabled, and had
+no missing logs. Replaying the original workflow assertions against that artifact
+passed. Evidence expires 2026-12-21T20:39:11Z. The hosted run passed 25 relevant
+regressions; all 35 local regressions passed. No AI inference was used.
+
+Two earlier attempts did not pass. [Run 49382840783](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49382840783)
+stopped during guest boot: tracing ended inside the Docker readiness wait before
+its timeout, without an ERR-trap record. The copied bootstrap no longer reopens
+the login serial terminal; it inherits cloud-init's captured output instead.
+This removes a suspected terminal-lifecycle interaction, not an established
+root-cause diagnosis or a reliability qualification.
+[Run 49384729872](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49384729872)
+booted and reached both services, but correctly failed because Kafka returned
+`Unknown Topic Or Partition` on the first write. The fixture now uses kafka-go's
+context-bounded leader discovery before publishing to the newly created topic.
+Neither failure was counted as a successful negative control or round trip.
 
 The Linux/amd64 Confluent `confluent-local:7.8.0` fixture is preloaded by digest
 `sha256:0c9f56f0667d4d8a9623eba04b731f8d79675dbda9b6bf40086557ae2487306e`.
