@@ -186,7 +186,9 @@ The compiled launcher excludes the real `COPILOT_GITHUB_TOKEN` from the agent en
 - The supported `docker-sudo-iptables` profile is used to express this **experimental** guest-access topology. No sandbox opt-out or hand-edited compiled YAML is used.
 - The compiler merges host-access defaults **80, 443, 8080** with the 21 explicit guest ports. The compiled agent therefore has a broader host-port allowance than the raw baseline. Do not present it as an identical 21-port boundary.
 - The gh-aw default network group is retained for engine/framework traffic, plus the synthetic registry domains. This is not a validated customer production allowlist.
-- The framework emits separate activation, conclusion, and detection jobs, not just the agent job. The Copilot experiment can incur inference and runner charges; its configured agent limits are 20 turns, 10 AI credits, and 30 minutes. No cost or security guarantee is implied.
+- The framework emits separate activation, conclusion, and detection jobs, not just the agent job. The Copilot experiment can incur inference and runner charges; its configured agent limits are 20 turns, 30 AI credits, and 30 minutes. No cost or security guarantee is implied.
+
+On 2026-12-14, [run 49317423914](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49317423914) passed both AWF installations. Copilot edited the application and invoked the test again, but the API proxy recorded `ai_credits_limit_exceeded` at the original 10-credit cap; the CLI surfaced this as HTTP 403 authentication failure. Independent verification was skipped and guest cleanup passed. The cap was explicitly approved for an increase to 30 credits for the next run; timeout, turn limit, and sandbox settings are unchanged. This partial run is not an end-to-end pass.
 
 The existing baseline now calls the same guest prepare/start helper; its HTTP/PostgreSQL workloads and outcome assertions remain unchanged. [Regression run 49304777068](https://github.com/tsviz/awf-testcontainers-lab/actions/runs/49304777068) passed all original checks after that extraction on **2026-12-14 UTC**, with a job duration of approximately 4 minutes 9 seconds.
 

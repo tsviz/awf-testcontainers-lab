@@ -55,7 +55,7 @@ class AgentWorkflowTests(unittest.TestCase):
             agent["sandbox"]["agent"]["allow-host-ports"], [12375, *range(40000, 40020)]
         )
         self.assertLessEqual(agent["max-turns"], 20)
-        self.assertLessEqual(agent["max-ai-credits"], 10)
+        self.assertEqual(agent["max-ai-credits"], 30)
         self.assertIs(agent["safe-outputs"]["noop"]["report-as-issue"], False)
         self.assertIs(agent["safe-outputs"]["threat-detection"]["report-as-issue"], False)
         for key in ("create-issue", "report-missing-tool", "report-missing-data", "report-incomplete", "report-failure-as-issue",
@@ -103,6 +103,7 @@ class AgentWorkflowTests(unittest.TestCase):
             if "--env-all --exclude-env" in step.get("run", "")
         )
         self.assertIn("--exclude-env COPILOT_GITHUB_TOKEN", launch)
+        self.assertIn('GH_AW_MAX_AI_CREDITS="30"', launch)
         self.assertIn("--legacy-security --enable-host-access", launch)
         self.assertIn("--allow-host-ports 80,443,8080,12375,40000", launch)
         self.assertNotIn("--env DOCKER_HOST=", launch)

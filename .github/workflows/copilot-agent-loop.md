@@ -14,7 +14,7 @@ engine:
   id: copilot
   bare: true
 max-turns: 20
-max-ai-credits: 10
+max-ai-credits: 30
 tools:
   bash: ["*"]
   edit:
