@@ -87,6 +87,8 @@ class ExperimentValidationTests(unittest.TestCase):
                 config_path = Path(directory) / "user-data"
                 bootstrap = (
                     "#!/usr/bin/env bash\nset -euo pipefail\n"
+                    "printf 'guest direct egress (expect failure): %s\\n' "
+                    "\"$(printf '000'; exit 7)\"\n"
                     f"bash -c 'exit {exit_code}'\n"
                     "printf 'BOOTSTRAP_COMPLETED\\n'\n"
                 )
@@ -113,6 +115,8 @@ class ExperimentValidationTests(unittest.TestCase):
                     env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"},
                     capture_output=True, text=True, timeout=5)
                 self.assertEqual(outcome.returncode, exit_code, outcome.stderr)
+                self.assertIn("guest direct egress (expect failure): 000\n", outcome.stdout)
+                self.assertNotIn("GUEST_BOOTSTRAP_FAILED exit=7", outcome.stdout)
                 if exit_code:
                     self.assertIn("GUEST_BOOTSTRAP_FAILED exit=42 line=", outcome.stdout)
                     self.assertIn("command=bash -c 'exit 42'", outcome.stdout)

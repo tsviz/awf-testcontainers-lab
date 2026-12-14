@@ -55,7 +55,7 @@ content = bootstrap.fetch("content")
 original = "set -euo pipefail\n"
 abort "Unexpected guest bootstrap header" unless content.scan(original).length == 1
 content.sub!(original, <<~'BASH')
-  set -Eeuo pipefail
+  set -euo pipefail
   guest_bootstrap_failed() {
     bootstrap_exit="$1"
     trap - ERR
