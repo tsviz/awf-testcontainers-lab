@@ -1,9 +1,12 @@
 import json
 import os
 from pathlib import Path
+import select
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 
@@ -72,8 +75,58 @@ class ExperimentValidationTests(unittest.TestCase):
         cls.workflow = json.loads(parsed.stdout)
         cls.steps = cls.workflow["jobs"]["probe"]["steps"]
         cls.assertions = next(
-            step["run"] for step in cls.steps if step.get("shell") == "python"
+            step["run"] for step in cls.steps if step["name"] == "Assert reported outcomes"
         )
+
+    def test_cancellation_checkpoint_and_cleanup(self):
+        events = self.workflow.get("on", self.workflow.get("true"))
+        settings = events["workflow_dispatch"]["inputs"]["validation_mode"]
+        self.assertEqual(settings["default"], "normal")
+        self.assertEqual(settings["options"], ["normal", "cancellation"])
+        checkpoint = next(step for step in self.steps
+                          if step["name"] == "Cancellation checkpoint with live guest")
+        cleanup = next(step for step in self.steps
+                       if step["name"] == "Stop and verify guest process")
+        self.assertEqual(checkpoint["if"], "inputs.validation_mode == 'cancellation'")
+        self.assertLess(self.steps.index(checkpoint), next(
+            index for index, step in enumerate(self.steps) if step["name"] == "Install pinned AWF"))
+        self.assertEqual(cleanup["if"], "always()")
+        self.assertIn("signal.alarm(180)", checkpoint["run"])
+        self.assertIn("os.kill(pid, 0)", checkpoint["run"])
+        self.assertIn("GUEST_STOP_VERIFIED", cleanup["run"])
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "awf-experiment"
+            base.mkdir()
+            process = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"])
+            try:
+                (base / "guest.pid").write_text(str(process.pid))
+                checkpoint_process = subprocess.Popen(
+                    [sys.executable, "-u", "-c", checkpoint["run"]],
+                    env={**os.environ, "RUNNER_TEMP": directory},
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                try:
+                    ready, _, _ = select.select([checkpoint_process.stdout], [], [], 5)
+                    self.assertTrue(ready, "Checkpoint did not announce readiness")
+                    self.assertIn("CANCELLATION_READY", checkpoint_process.stdout.readline())
+                    checkpoint_process.send_signal(signal.SIGINT)
+                    checkpoint_process.communicate(timeout=5)
+                    self.assertNotEqual(checkpoint_process.returncode, 0)
+                finally:
+                    if checkpoint_process.poll() is None:
+                        checkpoint_process.kill()
+                    checkpoint_process.communicate()
+                reaper = threading.Thread(target=process.wait)
+                reaper.start()
+                outcome = subprocess.run(["bash", "-c", cleanup["run"]], cwd=directory,
+                                         capture_output=True, text=True, timeout=25)
+                reaper.join(timeout=5)
+                self.assertEqual(outcome.returncode, 0, outcome.stderr)
+                self.assertIn(f"GUEST_STOP_VERIFIED pid={process.pid}", outcome.stdout)
+                self.assertIsNotNone(process.poll())
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
 
     def test_sanitized_evidence_collection(self):
         collector = next(step for step in self.steps

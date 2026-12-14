@@ -16,6 +16,14 @@ on:
         options:
           - http
           - postgres
+      validation_mode:
+        description: Optional bounded cancellation checkpoint after guest boot
+        type: choice
+        required: true
+        default: normal
+        options:
+          - normal
+          - cancellation
 
 permissions:
   contents: read
@@ -86,6 +94,23 @@ jobs:
       - name: Boot guest with restricted networking
         shell: bash
         run: bash scripts/guest-vm.sh start
+
+      - name: Cancellation checkpoint with live guest
+        if: inputs.validation_mode == 'cancellation'
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import signal
+
+          pid = int((Path(os.environ["RUNNER_TEMP"]) / "awf-experiment/guest.pid").read_text())
+          os.kill(pid, 0)
+          def expired(signum, frame):
+              raise SystemExit("Cancellation checkpoint expired without cancellation")
+          signal.signal(signal.SIGALRM, expired)
+          signal.alarm(180)
+          print(f"CANCELLATION_READY guest_pid={pid}; cancel this run within 180 seconds", flush=True)
+          signal.pause()
 
       - name: Install pinned AWF
         id: awf
@@ -229,6 +254,7 @@ jobs:
                 exit 1
               fi
             fi
+            echo "GUEST_STOP_VERIFIED pid=$pid"
           fi
 
       - name: Print guest diagnostics

@@ -80,7 +80,7 @@ An early setup failure can produce only a manifest listing missing logs.
 
 The workflow is manual-only, has read-only repository permissions, a 30-minute job timeout, fixed concurrency, and no automatic reruns. GitHub-hosted runner charges may apply.
 
-The repository also includes **16 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, and scenario-specific PostgreSQL evidence. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
+The repository also includes **17 regression tests**, run in the workflow before VM setup. They cover parsing, embedded script syntax, required/malformed/duplicate results, bad outcomes, observed Squid formats, denial evidence, positive-control failures, transport failures, URL redaction, evidence collection, scenario-specific PostgreSQL evidence, and cancellation checkpoint/process cleanup. Locally, run from the repository root with Python 3, Bash, Ruby/Psych, and a writable `TMPDIR`:
 
 ```bash
 python3 test_experiment.py -v
@@ -108,6 +108,12 @@ Each cycle creates a fresh database through Testcontainers, connects through its
 SQL migrations and JSON fixtures are embedded in the Go binary. They are sent over the database connection rather than bind-mounted from an agent path that would not exist on the remote Docker guest. The PostgreSQL image is pinned to Linux/amd64 digest `sha256:5d522d0586817f1c679d9ae2c1952fc2989fefe65d48738982b48501c558f6ee`; pgx is pinned to `v5.7.6`.
 
 The database uses only a synthetic password and plaintext PostgreSQL on the disposable guest connection. This does not change registry TLS verification, and it is not a production database-security recommendation. Recovery is scripted test code, not an autonomous agent repair.
+
+### Cancellation cleanup probe
+
+For a bounded live cancellation check, dispatch the baseline with `validation_mode=cancellation` and either scenario. Normal runs default to `validation_mode=normal` and skip the checkpoint. After the guest boots, the checkpoint verifies its PID exists, prints `CANCELLATION_READY`, and waits at most 180 seconds for manual cancellation. Expiry fails the run rather than continuing into the workload. No AWF installation or inference occurs before this checkpoint.
+
+Cancel the run while that step is active, then require a cancelled run conclusion and a successful `Stop and verify guest process` step with `GUEST_STOP_VERIFIED pid=...`. The always-run collector/upload should retain the manifest and available serial log; missing workload/proxy logs are expected because those checks have not run. This tests cancellation after guest boot, not cancellation during provisioning, AWF execution, or forced termination of the hosted runner. Live cancellation evidence is still pending.
 
 ## Limits and next validation gates
 
