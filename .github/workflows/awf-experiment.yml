@@ -1,6 +1,6 @@
 # Review-only draft. Install as .github/workflows/awf-experiment.yml in a
 # dedicated test repository with no repository/environment/organization secrets.
-# Local validation: python3 scratchpad/test_bread_financial_awf_experiment.py -v
+# Local assertion fixtures were validated before installation; see lab README.
 # Local tests validate the assertions, not live networking or isolation.
 # Based on Austen's synthetic proof, not a supported customer configuration:
 # https://github.com/github/gh-aw-firewall/issues/13092#issuecomment-7630115045
